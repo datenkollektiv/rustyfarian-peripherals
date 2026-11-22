@@ -60,6 +60,7 @@ A gate passes when `--unattended` and `--attended` both pass on one commit; a ch
 | `c3/mpu6050` | open: idf attended | 2026-11-12 | d905622 | C3 SuperMini |
 | `c3/sht3x` | open | | | C3 SuperMini |
 | `c3/hx711` | open | | | C3 SuperMini |
+| `c3/ir-rx` | open: NEC source is `hal_c6_ir_tx` | | | |
 | `c3-rotary/rotary` | open | | | |
 | `c3/rig` | open | | | |
 | `c6/b3f` | open | | | |
