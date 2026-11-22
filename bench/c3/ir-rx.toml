@@ -1,0 +1,27 @@
+# IR receive: `hal_c3_ir_rx` decodes NEC 0x00/0x45 from a demodulating receiver on GPIO 4 (the 3V3 pogo: GND / 3V3 / SIG).
+# The source is a C6 already running `hal_c6_ir_tx` (emitter on its 5V pogo, GPIO 3), about 1 m away, one frame about every 770 ms.
+# Flash the C6 first (`just flash hal_c6_ir_tx <c6 port>`) and pass `--port <c3 port>`, so detection does not reset the C6.
+# Frames end on a 20 ms idle and the receiver re-arms long before the next one, so no `receive(1000)` timeout cuts a frame (lore: IR frame gap).
+# Any frame line that is not NEC 0x00/0x45 fails the step, so the 20 decodes are consecutive.
+examples = ["hal_c3_ir_rx"]
+
+[[step]]
+say = "Wait for the ready line"
+expect = 'IR RX ready on GPIO 4'
+reject = 'RMT init failed|IR RX init failed|PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 10
+optional = true   # can be printed before the port reopens after reset
+arm = false       # must read the backlog from the reset
+
+# Arming drops the backlog, so a frame cut short by the boot does not count against the run.
+[[step]]
+say = "The C6 emitter faces the receiver from about 1 m: 20 consecutive NEC frames must decode"
+expect = [
+    '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45',
+    '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45',
+    '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45',
+    '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45',
+    '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45', '67 pulses: NEC address=0x00 command=0x45',
+]
+reject = '\d+ pulses: (?!NEC address=0x00 command=0x45)|receive error|PANIC|panicked|Guru Meditation|abort\(\)|WDT|ESP-ROM:|rst:0x'
+timeout = 30

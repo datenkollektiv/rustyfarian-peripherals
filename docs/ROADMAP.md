@@ -27,7 +27,7 @@ timeline
 
     Near term : BME680 hardware validation — lift `bme680` out of experimental (feature-doc)
               : HX711 hardware validation — lift `hx711` out of experimental (feature-doc)
-              : IR hardware validation — RMT carrier, receive and C6 → C3 end to end (feature-doc)
+              : IR hardware validation — `c3/ir-rx`, then the RMT carrier with a logic analyser, then close-out (feature-doc)
 
     Mid term  : IRAM-safe encoder ISR — run from SRAM for OTA / flash-cache-off safety
 
@@ -71,9 +71,12 @@ See [Feature: HX711 v1](features/hx711-v1.md).
 
 ## Near term — IR hardware validation
 
-**Goal:** confirm the IR bridge on hardware; `c6/ir-tx` (C6 transmit, C3 receive) passed on 2026-11-21.
-The run rules out the 475 Hz channel-clock case; still open: the RMT carrier near 38 kHz with a bare LED or a scope (the emitter module may make its own), and `hal_c3_ir_rx` with a NEC remote.
-The esp-idf tier stays out of scope.
+**Goal:** confirm the IR bridge on hardware and close its feature doc; `c6/ir-tx` (C6 transmit, C3 receive) passed on 2026-11-21.
+- `c3/ir-rx`: `hal_c3_ir_rx` decodes 20 consecutive NEC frames from `hal_c6_ir_tx`; ready to run.
+- Logic analyser run: the RMT carrier on C6 GPIO 3 and C3 GPIO 10, expected 38005 Hz at 33 %; waits on an FX2 24 MHz analyser.
+- Close-out: lasting decisions into an ADR, the feature doc deleted.
+- Candle-codec runs belong to `rustbox-peripherals`; the esp-idf tier stays out of scope.
+
 See [Feature: IR codec v1](features/ir-codec-v1.md).
 
 ## Mid term — IRAM-safe interrupt handler

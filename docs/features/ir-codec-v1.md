@@ -35,6 +35,9 @@ Status: implemented; C6 → C3 NEC end to end passed on hardware (2026-11-21), R
 | TX examples send the NEC preset only | Device-specific codes and timings stay with their downstream profile | A second, device-style frame |
 | C6 TX on GPIO 3, the 5V pogo (ADR-015) | The output-capable pogo; J1 15 / 14 / 13 are GND / 5V / GPIO 3 in pogo order | GPIO 2, the 3V3 pogo (an ADC / wake input) |
 | TX examples log the clock, the tick pair and both carrier predictions | One boot log tells the group clock (about 38 kHz) from the channel clock (about 475 Hz) | A scope-only check |
+| `c3/ir-rx` takes its NEC frames from `hal_c6_ir_tx` | A known source makes the gate repeatable and judgeable from the C3 log | A NEC remote |
+| The carrier is measured with a logic analyser on the TX pin | It sees the RMT output whatever the emitter module does, and settles the `N + 1` question | A bare LED and a receiver (in band only) |
+| Candle-codec hardware runs belong to `rustbox-peripherals` | It owns the device profile; the examples send NEC only | A candle frame in the examples |
 
 - `IrReceiver::receive` keeps the channel across calls via `Channel::reborrow`.
 
@@ -58,11 +61,11 @@ Status: implemented; C6 → C3 NEC end to end passed on hardware (2026-11-21), R
 - On the C3, a downstream receive bench printed `RMT clock 80000000 Hz` (2026-11-21).
 
 ## Open Questions
-- **Hardware check, not yet done:** scope or logic analyser on GPIO 10 must show a 38 kHz, about 33 % burst per mark, no carrier in spaces, line low at rest.
+- **Hardware check, not yet done:** the RMT carrier on C6 GPIO 3 and C3 GPIO 10, with a logic analyser (see "Bench — logic analyser carrier run").
   A reading near 475 Hz means the channel clock is used and `carrier_ticks` must be fed `clock / divider`.
-- **Hardware check, not yet done:** `hal_c3_ir_rx` against a real remote must print the same command as the MicroPython receiver.
+- **Hardware check, not yet done:** `c3/ir-rx`, `hal_c3_ir_rx` decoding 20 consecutive NEC frames from `hal_c6_ir_tx`.
   The first captured pulse is a Low mark (a leading High segment is ignored by the assembler either way), and a repeat shows as a separate short frame.
-- **Hardware check, not yet done:** `hal_c3_ir_tx` aimed at the downstream project's remote, or at a TSOP feeding `hal_c3_ir_rx` on a second board.
+- C3 transmit end to end (`hal_c3_ir_tx` into a receiver) has no check here; the analyser run on GPIO 10 covers its frame and carrier, and a downstream C3 loopback may add reception.
 - RMT idle threshold tops out at 32767 us at 1 us ticks, so the reference's 150 ms end gap is not reachable.
   The bridge delimits frames with a 20 ms idle: above the longest internal gap of NEC and the candle remote (the 4.5 ms header space), below the NEC repeat gap.
   Protocols with internal gaps over 20 ms split into several frames; a GPIO-edge receiver feeding `FrameAssembler` would be needed for them (deferred).
@@ -87,9 +90,11 @@ Status: implemented; C6 → C3 NEC end to end passed on hardware (2026-11-21), R
 - [x] esp-hal bridge (`ir` module) and examples `hal_c3_ir_tx`, `hal_c3_ir_rx`; `just check-hal`, `clippy-hal`, `check-matrix-hal` and both example builds pass
 - [x] `hal_c6_ir_tx` (GPIO 3), in `ci-riscv`; bench check `c6/ir-tx` prepared
 - [x] End to end on hardware: C6 transmit → C3 receive, NEC, `c6/ir-tx` (2026-11-21, emitter module)
-- [ ] Hardware verification (RMT carrier frequency; `hal_c3_ir_rx` with a NEC remote)
+- [ ] `c3/ir-rx`: 20 consecutive NEC decodes from `hal_c6_ir_tx`, both modes, one commit
+- [ ] RMT carrier on C6 GPIO 3 and C3 GPIO 10 with a logic analyser (waits on the analyser)
 - [x] C6 → C3, 8-bit codec frames every 2 s against `receive(500)`: 16 of 16 decoded with the settle-after-abort fix, 1 of 15 without (2026-11-21)
 - [x] C6 carrier near 38 kHz: a consumer device with a demodulating receiver follows the C6 at 3.5 m with the emitter module on 5V (2026-11-21)
+- [ ] Close-out: lasting decisions into an ADR, this doc deleted, roadmap item removed
 
 ## Bench — C6 transmit, C3 receive
 - Emitter: `hal_c6_ir_tx` on the ESP32-C6-DevKitC-1, the OPEN-SMART emitter module on J1 15 / 14 / 13 (GND / 5V / GPIO 3).
@@ -117,7 +122,23 @@ Status: implemented; C6 → C3 NEC end to end passed on hardware (2026-11-21), R
   A bare LED or a scope run confirms the 38005 Hz prediction for drivers where the RMT carrier is the only carrier.
 - Distance: the emitter faced the receiver at the operator's placement (aimed at about 1 m, not measured).
 
+## Bench — C3 receive (`c3/ir-rx`)
+- Source: the C6 running `hal_c6_ir_tx`, emitter module on J1 15 / 14 / 13 (GND / 5V / GPIO 3), flashed first.
+- Receiver: the OPEN-SMART module on the C3 3V3 pogo (GND / 3V3 / GPIO 4), about 1 m from the emitter.
+- Run: `just bench c3 ir-rx --port <c3>` in both modes; `--port` keeps detection from resetting the C6.
+- Pass: 20 consecutive `67 pulses: NEC address=0x00 command=0x45`; any other frame line, a receive error or a reset fails it.
+
+## Bench — logic analyser carrier run
+- Tool: an FX2-based 8-channel 24 MHz analyser with PulseView (`fx2lafw`), straight on a host USB port, not a hub.
+- Wiring: D0 on the TX pin, analyser GND on the board GND; the pin is measured directly, so the emitter module may stay on.
+- Pins: C6 GPIO 3 (`hal_c6_ir_tx`), then C3 GPIO 10 (`hal_c3_ir_tx`, the NPN output row).
+- Capture: 24 MHz, at least 1 s, so a whole frame lands; measure with the cursors over the 9 ms header mark (about 340 periods).
+- Expect: 38005 Hz and 32.97 % duty if the RMT counts the written ticks; 37969 Hz and 32.99 % if it counts `N + 1`; 475 Hz means the channel clock.
+- Also check: no carrier during spaces, the line low between frames, a header mark of about 9 ms.
+- Record: frequency, duty and the PulseView session (`.sr`) per chip in this section; the `.sr` files stay local.
+
 ## Session Log
+- 2026-11-22 — `c3/ir-rx` prepared (`hal_c6_ir_tx` as the NEC source); carrier to be measured with a logic analyser on both TX pins; candle runs move to `rustbox-peripherals`.
 - 2026-11-22 — Review: `IrReceiver` settle after a timeout floored at 10 ms (`RX_SETTLE_MIN`), independent of `idle_us`; Xtensa matrix green.
 - 2026-11-21 — `c6/ir-tx` run 1 failed on judge timing (1 s gap = 1 s receive timeout); TX gap now 700 ms; run 2 passed with 28 consecutive decodes.
 - 2026-11-21 — C6 transmit request: `hal_c6_ir_tx` on GPIO 3, NEC only (the C3 example lost its device-style frame), carrier predictions in both boot logs, `c6/ir-tx` prepared; first try with the emitter module as-is.
