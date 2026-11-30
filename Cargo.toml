@@ -61,7 +61,7 @@ embedded-graphics = { version = "0.8" }
 # Bare-metal (esp-hal) tier — September 2026 wave. esp-hal 1.2 and its
 # companions declare `rust-version = "1.95.0"`, which is why the hal tier crate
 # sets its own `rust-version` above the workspace floor.
-esp-hal                = { version = "=1.2.2" }
+esp-hal                = { version = "=1.2.3" }
 esp-bootloader-esp-idf = { version = "=0.6.0", default-features = false }
 esp-println            = { version = "=0.18.0", default-features = false }
 
