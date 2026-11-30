@@ -75,7 +75,7 @@ embassy-futures    = { version = "=0.1.2", default-features = false }
 # ESP-IDF (std) tier — esp-idf-hal 0.47 requires esp-idf-sys 0.38 and
 # embuild >= 0.33.5; esp-idf-svc 0.53 requires esp-idf-hal 0.47. Move all four
 # together. (esp-idf-sys 0.38.0 is yanked upstream — stay on 0.38.1.)
-esp-idf-hal  = { version = "=0.47.0" }
+esp-idf-hal  = { version = "=0.48.0" }
 esp-idf-svc  = { version = "=0.53.0" }
 esp-idf-sys  = { version = "=0.38.1" }
 embuild      = { version = "=0.33.5", features = ["espidf"] }
