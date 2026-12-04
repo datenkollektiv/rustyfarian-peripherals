@@ -4,6 +4,8 @@
 [commands]
 build = ["just", "build-example", "{example}"]
 flash = ["just", "flash", "{example}", "{port}"]
+# `just bench-submit` uploads this merged image to a remote bench host; same build as `flash`.
+image = ["just", "bench-image", "{example}", "{image}"]
 
 [boards.s3]
 chip = "esp32s3"
@@ -14,7 +16,7 @@ chip = "esp32c3"
 name = "ESP32-C3 SuperMini"
 
 # Second C3 SuperMini rig for the EC11 (GPIO 0 / 1 / 5): GPIO 1 is the 5V pogo on `c3`.
-# With both C3 rigs attached, pass `--port`; a MAC pin needs bench.local.toml (runner after v0.6.0).
+# With both C3 rigs attached, pass `--port` or pin each `mac` in bench.local.toml.
 [boards.c3-rotary]
 chip = "esp32c3"
 name = "ESP32-C3 SuperMini, EC11 rotary rig"
@@ -29,9 +31,10 @@ name = "ESP32-WROOM-32 DevKit (board profile esp32-wroom)"
 
 # Same chip as `esp32`, built with the Feather V2 board profile (ADR-014): I2C on the
 # STEMMA QT socket (SDA 22 / SCL 20) with its power switched on via GPIO 2.
-# With both boards attached, pin each one's `mac` so the runner picks the right port.
+# With both boards attached, pin each one's `mac` in bench.local.toml so the runner picks the right port.
 [boards.esp32-feather]
 chip = "esp32"
 name = "Adafruit ESP32 Feather V2 (board profile feather-v2)"
 build = ["just", "build-example", "{example}", "feather-v2"]
 flash = ["just", "flash", "{example}", "{port}", "feather-v2"]
+image = ["just", "bench-image", "{example}", "{image}", "feather-v2"]

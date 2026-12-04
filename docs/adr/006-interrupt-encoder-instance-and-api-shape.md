@@ -158,7 +158,7 @@ The backtrace ran `encoder_isr` → `critical_section::with` → `EspCriticalSec
 The IPC barrier was not involved.
 
 **Cause.**
-On ESP-IDF the `critical-section` provider (`esp-idf-svc`'s `critical-section` feature → `esp-idf-hal` `task::critical_section::EspCriticalSection`, esp-idf-hal 0.47.0 `src/task.rs:470-500`, `:780-800`) is a FreeRTOS **recursive mutex** taken with `xQueueTakeMutexRecursive(.., portMAX_DELAY)`.
+On ESP-IDF the `critical-section` provider (`esp-idf-svc`'s `critical-section` feature → `esp-idf-hal` `task::critical_section::EspCriticalSection`, esp-idf-hal 0.47.0 `src/task.rs:470-500`, `:780-800`; unchanged in behaviour in 0.48.0) is a FreeRTOS **recursive mutex** taken with `xQueueTakeMutexRecursive(.., portMAX_DELAY)`.
 That is a task-context API: inside an ISR, `xTaskGetCurrentTaskHandle()` returns the interrupted task, so the ISR takes and gives the mutex as that task.
 - Cross-core contention: the ISR holds the mutex, the `drop` barrier on the other core blocks on it, and the ISR's give then unblocks a task from ISR context (`xQueueGenericSend`, FreeRTOS `queue.c:789`) — the observed crash.
 - Reverse contention: a task on the other core holds it and the ISR tries to block on it inside the ISR.

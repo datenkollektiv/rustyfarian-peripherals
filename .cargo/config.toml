@@ -13,6 +13,10 @@
 target = "riscv32imac-esp-espidf"
 target-dir = "target/ide"
 
+# Every *-espidf target carries `--cfg espidf_picolibc` (family wave 2026-12): esp-idf-sys 0.39
+# refuses to compile on ESP-IDF v6 without it, because v6 builds with picolibc. A firmware that
+# sets CONFIG_LIBC_NEWLIB=y must leave the flag out.
+
 # ESP-IDF for ESP32-C6 / ESP32-H2 (riscv32imac, with atomics)
 # Note: runner does not open the serial monitor automatically.
 # Use `just monitor` (or `espflash monitor`) to attach after flashing.
@@ -21,6 +25,7 @@ linker = "ldproxy"
 runner = "espflash flash --ignore-app-descriptor"
 rustflags = [
     "--cfg", "espidf_time64",
+    "--cfg", "espidf_picolibc",
     "-C", "force-frame-pointers",
 ]
 
@@ -30,6 +35,7 @@ linker = "ldproxy"
 runner = "espflash flash --ignore-app-descriptor"
 rustflags = [
     "--cfg", "espidf_time64",
+    "--cfg", "espidf_picolibc",
     "-C", "force-frame-pointers",
 ]
 
@@ -39,6 +45,7 @@ linker = "ldproxy"
 runner = "espflash flash --ignore-app-descriptor"
 rustflags = [
     "--cfg", "espidf_time64",
+    "--cfg", "espidf_picolibc",
     "-C", "force-frame-pointers",
 ]
 
@@ -48,6 +55,7 @@ linker = "ldproxy"
 runner = "espflash flash --ignore-app-descriptor"
 rustflags = [
     "--cfg", "espidf_time64",
+    "--cfg", "espidf_picolibc",
     "-C", "force-frame-pointers",
 ]
 

@@ -18,6 +18,12 @@ Cargo reads config only from the invoking directory, its parents and `$CARGO_HOM
 Its device default target is overridden by the `--target <host>` the host recipes pass, and stable cargo ignores its `[unstable]` table.
 Fix: keep it tracked; override locally with an env var (`MCU=esp32c3`) or a `--config <file>` overlay instead of editing it.
 
+**`esp-idf-sys` 0.39 does not compile on ESP-IDF v6 unless the `*-espidf` target's `rustflags` carry `--cfg espidf_picolibc`.**
+Symptom: the build stops with "The ESP-IDF is built with picolibc, but the `libc` crate is not".
+Cause: ESP-IDF v6 builds with picolibc by default, and `esp-idf-sys` 0.39 const-asserts that the `libc` crate was built for the same C library.
+Fix: every `*-espidf` target in `.cargo/config.toml` carries the flag next to `espidf_time64` (family wave 2026-12, 2026-12-04); a firmware that sets `CONFIG_LIBC_NEWLIB=y` must leave it out, because the assert fails in that direction too.
+Downstream firmware needs the flag in its own config: Cargo never reads this workspace's `.cargo/config.toml` for a dependency.
+
 **Changing `ESP_IDF_VERSION` in a target dir that already holds an IDF build fails in `esp-idf-sys`'s build script with `CMake Error: The source ".../v6.1/components/bootloader/subproject/CMakeLists.txt" does not match the source ".../v5.3.3/..."`.**
 Cause: the bootloader sub-build keeps its old `CMakeCache.txt` (reported by the sibling `rustyfarian-power` on its v6.1 move, 2026-11-12).
 Fix: `just clean-idf` (or delete `<target-dir>/<triple>/*/build/esp-idf-sys-*` for the affected triples) before the first build on the new version.
@@ -75,7 +81,7 @@ Confirmed on ESP32-C3 with `idf_c3_b3f`: after the switch, the `B3F button ready
 
 ## esp-hal vs esp-idf — ADC init code
 
-**Without an `AdcCal*` scheme, esp-hal 1.2.2 writes ADC init code 0 before every conversion instead of the efuse zero-volt value, so the same voltage reads very differently on the two tiers.**
+**Without an `AdcCal*` scheme, esp-hal 1.2.2 and 1.2.3 write ADC init code 0 before every conversion instead of the efuse zero-volt value, so the same voltage reads very differently on the two tiers.**
 Symptom (C3 SuperMini, 49E Hall, 2026-11-08): OUT measured 1.67 V at zero field; `idf_c3_hall_linear` calibrated to `midpoint=2345` and saw both poles, `hal_c3_hall_linear` calibrated to ~4030 and one pole clipped at 4095 (`dev` stuck at 61, below the threshold).
 Earlier symptom (C3 DevKitM-1): the `poti_led` dimmer reached both rails on esp-idf but stayed in a compressed mid-range on esp-hal.
 Cause: `enable_pin(..)` uses the no-op scheme `()`, whose init code is 0 (`analog/adc/riscv.rs` `read_oneshot` → `set_init_code(pin.cal_scheme.adc_cal())`); ESP-IDF's oneshot driver loads the efuse init code.
@@ -128,14 +134,15 @@ Symptom: `LoadProhibited` (EXCVADDR `0x4`) on the GPIO ISR core in `xTaskRemoveF
 Cause: `esp-idf-svc`'s `critical-section` feature forwards to `esp-idf-hal`'s `EspCriticalSection` (`src/task.rs:470-500`, `:780-800` in 0.47.0): `xQueueTakeMutexRecursive(.., portMAX_DELAY)` / `xQueueGiveMutexRecursive`. In an ISR the "current task" is whichever task was interrupted, so the ISR can block, wake a waiter from ISR context (the crash, when task code on the other core waits on the section), or recursively re-enter a section the interrupted task holds (a `RefCell` double borrow, even on single-core chips). The 2026-07 entry here that called this backend "ISR-safe, disables interrupts" confused it with `IsrCriticalSection` in `src/interrupt.rs`.
 Fix: guard ISR-shared state with `IsrCriticalSection` (`xPortEnterCriticalTimeout` on a `portMUX_TYPE` on ESP32/S3, `vPortEnterCritical` on C3/C6 — interrupt mask plus spinlock, valid in ISR and task context), as `rotary::IsrLocked` does. The esp-hal tier's provider (`esp_sync::RawMutex`, interrupt mask + core-owned spinlock) *is* ISR-safe. Repeat this source check on every `esp-idf-hal` bump (see `maintenance-plan.md`).
 The FreeRTOS port side was re-verified unchanged against ESP-IDF v6.1 on 2026-11-12 (Xtensa `port.c:482/509`, RISC-V `port.c:526/553/602/616`).
+`IsrCriticalSection` `enter` / `exit` were re-read at esp-idf-hal 0.48.0 on 2026-12-04: the bodies are unchanged for ESP32, S3, C3 and C6, and only the `cfg` lists gained newer chips; the `task.rs` line numbers above are those of 0.47.0.
 
 ## esp-hal — `Delay` is quantised to whole microseconds
 
 **esp-hal's `Delay` rounds every request to whole microseconds on the timer, so `delay_us(1)` can last under 1 µs.**
 Symptom: a bit-bang phase requested as `delay_us(1)` can end within nanoseconds of a microsecond tick, so the HX711 PD_SCK high time could fall below the datasheet minimum; found in the requester's source review, since no bench run had exercised the driver yet.
-Cause: esp-hal 1.2.2 `Delay::delay` spins on `start.elapsed() < delay` (`src/delay.rs:53-57`), and `delay_nanos` rounds the request up with `div_ceil` (`src/delay.rs:70-71`).
+Cause: esp-hal 1.2.2 (unchanged in 1.2.3) `Delay::delay` spins on `start.elapsed() < delay` (`src/delay.rs:53-57`), and `delay_nanos` rounds the request up with `div_ceil` (`src/delay.rs:70-71`).
 `Instant::now()` is floored to whole microseconds (`src/time.rs:715-719`): the systimer chips C3, C6 and S3 convert through `SystemTimer::ticks_to_us` (`src/time.rs:832-833`), the classic ESP32 through `ticks / 16` (`src/time.rs:771-772`), so `delay_us(1)` lasts (0, 1] µs and `delay_us(2)` lasts (1, 2] µs.
-esp-idf-hal 0.47.0 `Ets::delay_us` is the ROM `ets_delay_us` busy loop and waits the full time (`src/delay.rs:192-195`), so the same code behaves differently on the two tiers.
+esp-idf-hal 0.47.0 (`delay.rs` unchanged in 0.48.0) `Ets::delay_us` is the ROM `ets_delay_us` busy loop and waits the full time (`src/delay.rs:192-195`), so the same code behaves differently on the two tiers.
 Fix: `tamer::hx711::PULSE_US = 2` sets both clock phases, so each phase lasts more than 1 µs on esp-hal.
 Any bit-banged protocol on esp-hal must request n + 1 µs to get n µs, and esp-idf-hal `Ets` needs no such margin.
 Confirmed 2026-11-19 on the HX711 review, from the pinned crate sources.
@@ -197,7 +204,7 @@ A clipped frame whose remaining marks and spaces are in tolerance points at rece
 
 ## esp-hal — RMT RX abort needs a settle
 
-**On the ESP32-C3, esp-hal 1.2.2 does not stop an RMT RX reception at once when the `receive` transaction is dropped.**
+**On the ESP32-C3, esp-hal 1.2.2 (RMT unchanged in 1.2.3) does not stop an RMT RX reception at once when the `receive` transaction is dropped.**
 Symptom (C6 transmitter, C3 receiver, 2026-11-21): after a `receive` timeout, a reception re-armed within about 1 ms captured only the last one or two codes of the next frame; 1 of 15 frames decoded.
 A pause of 10 ms or more after the abort captured every frame whole (16 of 16).
 Fix: `IrReceiver::receive` waits after an abort for the frame-end idle time, floored at `RX_SETTLE_MIN` (10 ms), so a short `idle_us` cannot bring the loss back.

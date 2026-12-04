@@ -16,7 +16,7 @@ The HX711 speaks a two-wire clocked protocol, DOUT in and PD_SCK out, not I2C, s
 - The esp-hal provider masks interrupts and takes a core spinlock, so there it is enough.
 - ADR-010 decision 9 keeps ISR-safety primitives in the tier adapters, and rung 1 makes a generic `embedded-hal` driver the default.
 
-Both pinned stacks implement `embedded_hal::digital::{InputPin, OutputPin}` and `DelayNs`, esp-hal 1.2.2 with `Input` / `Output` / `Delay` and esp-idf-hal 0.47.0 with `PinDriver` / `Ets`.
+Both pinned stacks implement `embedded_hal::digital::{InputPin, OutputPin}` and `DelayNs`, esp-hal 1.2.3 with `Input` / `Output` / `Delay` and esp-idf-hal 0.48.0 with `PinDriver` / `Ets`.
 The calibration math that turns counts into grams is pure, and the consumer wants to persist it across reboots and ship it in a downlink.
 
 ## Decision

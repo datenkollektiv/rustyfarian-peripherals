@@ -54,7 +54,7 @@
 //! ## Caveats
 //!
 //! - **Compile-verified only; pitch may be one octave high.** A source reading
-//!   of esp-hal 1.2.2 suggests the C6 LEDC divisor is computed from a 40 MHz
+//!   of esp-hal 1.2.2 (unchanged in 1.2.3) suggests the C6 LEDC divisor is computed from a 40 MHz
 //!   APB figure while the timer is clocked from the 80 MHz `PLL_F80M` source.
 //!   If that holds on hardware, every note sounds at twice its requested
 //!   frequency. Not yet confirmed with a scope or tuner.

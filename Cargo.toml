@@ -5,28 +5,32 @@ members = ["crates/*"]
 exclude = ["examples/avr-nano-tamer"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 authors = ["datenkollektiv"]
 edition = "2021"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/datenkollektiv/rustyfarian-peripherals"
 
+# The family wave this workspace is built against (rustyfarian-ci conventions/wave.md).
+[workspace.metadata.rustyfarian]
+wave = "2026-12"
+
 [workspace.dependencies]
 # Workspace-internal crates.
 # `version` must track `[workspace.package] version` — `cargo publish` rejects
 # path-only dependencies, and the tiers ship in lockstep with `tamer` (see
 # `release-plan.md`).
-tamer = { path = "crates/tamer", version = "0.2.1", default-features = false }
+tamer = { path = "crates/tamer", version = "0.3.0", default-features = false }
 # Lockstep with the workspace version; published right after tamer (see `release-plan.md`).
 # Dev-only for the tiers (the OLED examples).
-signwriter = { path = "crates/signwriter", version = "0.2.1" }
+signwriter = { path = "crates/signwriter", version = "0.3.0" }
 
 # External — pure, host-buildable.
 # `embedded-hal` is the trait boundary every hardware tier shares: the pure
 # `tamer` logic is fed from `embedded_hal::digital::InputPin` adapters, and the
 # device crates implement against the same traits. Kept at a caret range because
-# it is pure; the esp-* stacks below are pinned exactly.
+# it is pure; the esp-hal stack below is pinned exactly.
 embedded-hal = { version = "1.0", default-features = false }
 # Pixel/draw-target traits for `signwriter`; `embedded-graphics-core` carries no fonts or shapes.
 embedded-graphics-core = { version = "0.4", default-features = false }
@@ -49,39 +53,43 @@ embedded-graphics = { version = "0.8" }
 
 # ── Hardware-tier dependencies ───────────────────────────────────────────────
 #
-# Pinned exactly (`=`), not with carets: the esp-hal and esp-idf ecosystems
-# release as coordinated waves, and mixed minors produce feature-unification
-# conflicts. Re-use the same wave the sibling repos are on — see the
-# `[workspace.dependencies]` tables and rationale comments in rustyfarian-ws2812
-# and rustyfarian-network.
+# Versions come from the family wave named above (rustyfarian-ci
+# conventions/waves/2026-12.toml): every rustyfarian repo writes the same
+# requirement, so crates from one wave combine. Where the wave pins exactly
+# (`=`, the esp-hal train: its `unstable` API carries no semver promise), so
+# does this file; where it names a line (the ESP-IDF crates), a caret.
 #
-# Bumps land via the maintenance cycle (see `maintenance-plan.md`), not by
-# transparent fresh-resolution drift.
+# Bumps land with a wave via the maintenance cycle (see `maintenance-plan.md`),
+# not one crate at a time.
 #
-# Bare-metal (esp-hal) tier — September 2026 wave. esp-hal 1.2 and its
+# Bare-metal (esp-hal) tier — wave 2026-12. esp-hal 1.2 and its
 # companions declare `rust-version = "1.95.0"`, which is why the hal tier crate
 # sets its own `rust-version` above the workspace floor.
-esp-hal                = { version = "=1.2.2" }
+esp-hal                = { version = "=1.2.3" }
 esp-bootloader-esp-idf = { version = "=0.6.0", default-features = false }
 esp-println            = { version = "=0.18.0", default-features = false }
 
-# Bare-metal async runtime (esp-rtos/embassy) — example-only, same wave as
-# siblings (rustyfarian-ws2812, rustyfarian-network), move together with esp-hal.
+# Bare-metal async runtime (esp-rtos/embassy) — example-only, exact where the
+# wave is exact; move together with esp-hal.
 esp-rtos           = { version = "=0.4.0", default-features = false }
 embassy-executor   = { version = "=0.10.0", default-features = false }
 embassy-time       = { version = "=0.5.1", default-features = false }
-embassy-futures    = { version = "=0.1.2", default-features = false }
+embassy-futures    = { version = "0.1", default-features = false }
 
-# ESP-IDF (std) tier — esp-idf-hal 0.47 requires esp-idf-sys 0.38 and
-# embuild >= 0.33.5; esp-idf-svc 0.53 requires esp-idf-hal 0.47. Move all four
-# together. (esp-idf-sys 0.38.0 is yanked upstream — stay on 0.38.1.)
-esp-idf-hal  = { version = "=0.47.0" }
-esp-idf-svc  = { version = "=0.53.0" }
-esp-idf-sys  = { version = "=0.38.1" }
-embuild      = { version = "=0.33.5", features = ["espidf"] }
-# Exact: the esp-hal tier's rotary ISR relies on esp-hal's ISR-safe
-# `critical-section` impl (interrupt mask + spinlock). The ESP-IDF provider is a
-# FreeRTOS mutex and NOT ISR-safe; see docs/project-lore.md.
-critical-section = { version = "=1.2.0" }
+# ESP-IDF (std) tier — wave 2026-12. esp-idf-hal 0.48 requires esp-idf-sys 0.39
+# and embuild >= 0.33.7; esp-idf-svc 0.54 requires esp-idf-hal 0.48. Move all
+# four together. Carets: esp-idf-sys is a `links` crate, so Cargo allows one
+# copy per graph anyway, and two libraries with different `=` pins could not be
+# combined at all. esp-idf-sys 0.39 on ESP-IDF v6 needs `--cfg espidf_picolibc`
+# (see .cargo/config.toml).
+esp-idf-hal  = { version = "0.48" }
+esp-idf-svc  = { version = "0.54" }
+esp-idf-sys  = { version = "0.39" }
+embuild      = { version = "0.33.7", features = ["espidf"] }
+# The esp-hal tier's rotary ISR relies on esp-hal's ISR-safe `critical-section`
+# impl (interrupt mask + spinlock): that comes from the provider, not from this
+# version, so a caret like the siblings'. The ESP-IDF provider is a FreeRTOS
+# mutex and NOT ISR-safe; see docs/project-lore.md.
+critical-section = { version = "1.2" }
 log         = { version = "0.4" }
 anyhow      = { version = "1.0" }

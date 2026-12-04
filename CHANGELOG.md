@@ -9,6 +9,27 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
+Wave: `2026-12`
+
+All four crates move to the family wave 2026-12 stack (`esp-hal` 1.2.3, `esp-idf-hal` 0.48); `tamer` and `signwriter` change in version only, and no public API changes.
+
+### Migration
+- **Breaking:** `rustyfarian-esp-idf-peripherals` requires `esp-idf-hal` 0.48, `esp-idf-svc` 0.54 and `esp-idf-sys` 0.39 (`embuild` 0.33.7 or newer); its drivers take `esp-idf-hal` pins and peripherals, so the firmware moves to 0.48 with it.
+- Firmware on ESP-IDF v6 adds `--cfg espidf_picolibc` to the `rustflags` of its `*-espidf` target, next to `--cfg espidf_time64`; without it `esp-idf-sys` 0.39 stops with "The ESP-IDF is built with picolibc, but the `libc` crate is not". Cargo does not read this workspace's `.cargo/config.toml` for downstream users.
+- **Breaking:** `rustyfarian-esp-hal-peripherals` pins `esp-hal = "=1.2.3"` (was `=1.2.2`); a firmware that pins `esp-hal` exactly moves its pin too.
+
+### Added
+- Remote bench: `just bench-submit BOARD EXAMPLE` uploads a merged image (`just bench-image`) and the scenario to a bench host and waits for the unattended verdict, `just bench-boards` lists its boards, and `just secrets-edit` keeps the settings in a git-ignored SOPS file (`bench/README.md`).
+- Bench check `c3/ir-rx`: `hal_c3_ir_rx` must decode 20 consecutive NEC frames from a C6 running `hal_c6_ir_tx`.
+
+### Changed
+- The workspace declares the family wave `2026-12` (`[workspace.metadata.rustyfarian]`) and builds against its stack: `esp-hal` 1.2.3, `esp-idf-hal` 0.48, `esp-idf-svc` 0.54, `esp-idf-sys` 0.39, `embuild` 0.33.7, ESP-IDF v6.1 with `espidf_time64` and `espidf_picolibc`.
+- The ESP-IDF crates, `embassy-futures` and `critical-section` are caret requirements now (were exact pins), so the tiers combine with other libraries of the same wave; the esp-hal train stays pinned exactly.
+- `esp-idf-hal` 0.48 takes an RTC-capable pad off the RTC IO mux (`rtc_gpio_deinit`) whenever a `PinDriver` is created on the ESP32, S3 and C6; nothing in these crates sets a deep-sleep hold or wake pin (source-read only), so a firmware that sets one before creating a driver on that pad re-checks it on 0.48.
+- The bench runner is pinned to rustyfarian-bench `v0.9.0`, which reads `bench/bench.local.toml`.
+
 ## [0.2.1] - 2026-11-22
 
 ### Added

@@ -9,7 +9,7 @@
 //! ## Status
 //!
 //! The 38 kHz / 33 % carrier is **not yet confirmed on hardware**.
-//! On the C6, esp-hal 1.2.2 clocks the RMT from PLL_F80M (80 MHz, group
+//! On the C6, esp-hal 1.2.3 clocks the RMT from PLL_F80M (80 MHz, group
 //! divider 1), and the carrier counts in that group clock (derived from esp-hal
 //! and ESP-IDF sources).
 //! The boot log prints the RMT clock, the carrier tick pair and the carrier

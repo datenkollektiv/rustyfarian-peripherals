@@ -94,7 +94,7 @@ pub const SETTLE_MS_80HZ: u32 = 50;
 pub const POLL_INTERVAL_US: u32 = 100;
 /// Length of each PD_SCK high and low phase during a read, in microseconds.
 ///
-/// esp-hal 1.2.2 `Delay` spins on an `Instant` floored to whole microseconds
+/// esp-hal 1.2.3 `Delay` spins on an `Instant` floored to whole microseconds
 /// (`delay.rs:53-57`, `time.rs:715-719`), so a 1 us request lasts anywhere in (0, 1] us.
 /// esp-idf-hal `Ets` waits the full time.
 /// 2 us guarantees more than 1 us on both tiers.

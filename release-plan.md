@@ -11,6 +11,7 @@ Release process for the `rustyfarian-peripherals` workspace.
 - **Model:** Single workspace version in `[workspace.package]` — `tamer`, `signwriter` and the two hardware tiers move together.
 - **Publish order:** `signwriter` is published right after `tamer`, because it depends on it.
 - **Snapshot convention:** None; crates live at the released version between releases.
+- **Wave:** the line (`0.Y`) of every crate comes from the family wave the root `Cargo.toml` declares (rustyfarian-ci `conventions/wave.md`); a new line needs a wave, a patch inside a line does not.
 - **Who decides version:** Maintainer; minor bump for breaking public API, patch for fixes and additive API (Cargo treats `0.Y.Z` → `0.Y.Z+1` as compatible, so `0.Y` consumers keep one copy per crate).
 
 ## Branch and Tag Convention
@@ -25,6 +26,7 @@ Release process for the `rustyfarian-peripherals` workspace.
 - [ ] `tamer` feature matrix passes: `just test-all-features` and `just clippy-all-features`
 - [ ] Device tiers compile: `just check-hal` and `just check-idf`
 - [ ] Every example links on its chip: `just build-all-examples` (`cargo check` misses an SDK function ESP-IDF declares but does not build)
+- [ ] Wave check clean: `RUSTYFARIAN_CI=<rustyfarian-ci checkout> rustyfarian-cli wave check` (becomes `just wave --release` once rustyfarian-cli v0.2.0 is tagged)
 - [ ] `cargo deny` clean: `just deny`
 - [ ] `cargo audit` clean: `just audit`
 - [ ] `tamer` packages cleanly: `just release-dry-run`
@@ -73,6 +75,10 @@ A gate passes when `--unattended` and `--attended` both pass on one commit; a ch
 | `esp32-feather/oled-*` | deferred: no STEMMA QT cable | | | |
 | `c3/bme680`, `c3/bme680-async` | deferred: `bme680` experimental | | | |
 | `s3/oled` | n/a: no 3V3 I2C connector (ADR-014) | | | |
+
+Wave 2026-12 stack (`esp-hal` 1.2.3, `esp-idf-hal` 0.48), 2026-12-04: every pass above predates it; no `tamer` or tier source changed, so the rows stand as recorded.
+On the new stack the remote bench ran the unattended half of `b3f` and `rotary` on C3, C6, ESP32 and S3 (both tiers), `s3/rotary-isr` and `c6/ir-tx`: 18 of 18 passed (boot, banner, 5 s without a crash).
+A remote run is unattended only and ticks no gate; `c6/sht3x` and `c3/mpu6050` failed there because the host's boards carry no sensor.
 
 Manual items without a scenario:
 
@@ -164,7 +170,7 @@ just release-publish-idf
 **Format:** [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 **Process:**
 
-1. Replace `## [Unreleased]` with `## [X.Y.Z] - YYYY-MM-DD`.
+1. Replace `## [Unreleased]` with `## [X.Y.Z] - YYYY-MM-DD`; its first line is `Wave: \`<name>\`` (wave check W12), repeated in the GitHub release notes.
 2. Add a fresh, empty `## [Unreleased]` section above it.
 3. Update the **Status** note at the top of this file.
 
