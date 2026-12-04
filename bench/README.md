@@ -1,7 +1,7 @@
 # Bench
 
 Guided hardware checks for the final hardware pass, one directory per board ([ADR-011](../docs/adr/011-adopt-rustyfarian-bench.md)).
-The runner is [`rustyfarian-bench`](https://github.com/datenkollektiv/rustyfarian-bench), pinned to `v0.6.0` in the justfile; `RUSTYFARIAN_BENCH=<path>` uses a local checkout.
+The runner is [`rustyfarian-bench`](https://github.com/datenkollektiv/rustyfarian-bench), pinned to `v0.9.0` in the justfile; `RUSTYFARIAN_BENCH=<path>` uses a local checkout.
 
 | Where | Source of truth for |
 |:--|:--|
@@ -32,9 +32,32 @@ just bench-detect                           # chip and MAC per port
 ```
 
 Add `--port <port>` when two boards of the same chip are attached (`c3` and `c3-rotary`, `esp32` and `esp32-feather`).
-A MAC pin in the git-ignored `bench/bench.local.toml` replaces `--port` once the runner pin moves past `v0.6.0`.
+A MAC pin in the git-ignored `bench/bench.local.toml` replaces `--port`.
 A gate passes only when both modes pass on the same commit; record it as one row in the release plan.
 Logs and `results.jsonl` stay local and git-ignored, because they record board MACs.
+
+## Remote bench
+
+`just bench-submit BOARD EXAMPLE` builds here, writes the merged image (`just bench-image`), uploads it with the scenario to a bench host's `rustyfarian-bench serve`, waits, and exits with the verdict.
+
+```sh
+just bench-submit c6 hal_c6_b3f
+just bench-boards
+```
+
+The settings come from the environment first, otherwise from `shared-secrets/secrets.env`, a SOPS-encrypted dotenv decrypted in memory only (`scripts/bench-remote-env.sh`, as in the sibling rustyfarian repos):
+
+| Key                        | Required | Meaning                                            |
+|:---------------------------|:---------|:---------------------------------------------------|
+| `RUSTYFARIAN_BENCH_URL`    | yes      | Bench host, e.g. `https://bench.example.net:8443`  |
+| `RUSTYFARIAN_BENCH_TOKEN`  | yes      | Bearer token                                       |
+| `RUSTYFARIAN_BENCH_CA_B64` | no       | Base64 of the bench's private CA certificate (PEM) |
+
+- An exported `RUSTYFARIAN_BENCH_CA` (a PEM file path) wins over `RUSTYFARIAN_BENCH_CA_B64`.
+- `shared-secrets/` and `.sops.yaml` are git-ignored, because this repository is public; set them up once, then run `just secrets-edit`.
+- `--check NAME`, `--no-build` and `--image PATH` pass through.
+- The remote run is unattended: only the steps without a `confirm` or `attended = true` run, so its verdict is never a full pass and ticks no gate.
+- The host picks a board by chip, and its boards may carry none of the rig's parts: a remote pass shows the firmware boots and runs without a crash, and a step that waits for a sensor line fails there.
 
 ## If it hangs
 

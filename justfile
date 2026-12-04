@@ -54,7 +54,12 @@ avr_abs_dir := if ramdisk_mounted == "true" { ramdisk + "/targets/avr/" + file_n
 # Guided bench runner: a local rustyfarian-bench checkout if RUSTYFARIAN_BENCH points at one,
 # otherwise the pinned release from GitHub.
 bench_dir := env("RUSTYFARIAN_BENCH", "")
-bench := if bench_dir != "" { 'uv run --project "' + bench_dir + '" rustyfarian-bench' } else { "uvx --from git+https://github.com/datenkollektiv/rustyfarian-bench@v0.6.0 rustyfarian-bench" }
+bench := if bench_dir != "" { 'uv run --project "' + bench_dir + '" rustyfarian-bench' } else { "uvx --from git+https://github.com/datenkollektiv/rustyfarian-bench@v0.9.0 rustyfarian-bench" }
+
+# Remote bench settings for `bench-submit` and `bench-boards` (RUSTYFARIAN_BENCH_URL, _TOKEN, _CA_B64):
+# SOPS-encrypted dotenv, git-ignored like .sops.yaml because this repository is public; exported
+# variables win (scripts/bench-remote-env.sh).
+secrets_env := justfile_directory() / "shared-secrets/secrets.env"
 
 # act: a local rustyfarian-ci checkout if RUSTYFARIAN_CI points at one, otherwise the pushed @v1.
 ci_dir := env("RUSTYFARIAN_CI", "")
@@ -624,6 +629,40 @@ bench-list:
 [group('device')]
 bench-detect:
     {{ bench }} detect
+
+# Bench image step (bench/bench.toml, for `bench-submit`): the same build as `flash`, written to
+# OUTPUT as one merged image with its bootloader and partition table instead of being flashed
+[doc('write the merged flash image of an example (bench image step); optional board profile')]
+[group('device')]
+bench-image example output board="":
+    SAVE_IMAGE="{{ output }}" scripts/flash.sh "{{ example }}" "{{ hal_dir }}" "{{ idf_dir }}" "" "{{ board }}"
+
+# URL, token and CA come from the environment or shared-secrets/secrets.env (see bench/README.md);
+# the remote run is unattended, so its verdict is never a full pass
+[doc('run a check on the remote bench host: `just bench-submit c6 hal_c6_b3f`')]
+[group('device')]
+bench-submit board example *args:
+    scripts/bench-remote-env.sh "{{ secrets_env }}" {{ bench }} --repo . submit "{{ board }}" "{{ example }}" --wait {{ args }}
+
+# `--probe` reads every board's chip and MAC, which resets the boards
+[doc('list the boards attached to the remote bench host')]
+[group('device')]
+bench-boards *args:
+    scripts/bench-remote-env.sh "{{ secrets_env }}" {{ bench }} boards {{ args }}
+
+# edit the SOPS-encrypted remote bench settings (needs sops, an age key and a .sops.yaml rule)
+[group('device')]
+secrets-edit:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "$(dirname "{{ secrets_env }}")"
+    rc=0
+    sops "{{ secrets_env }}" || rc=$?
+    # 200 is sops' "file has not been modified", not an error
+    if [ "$rc" -eq 200 ]; then
+        exit 0
+    fi
+    exit "$rc"
 
 # --- Setup ----------------------------------------------------------------
 

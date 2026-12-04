@@ -12,7 +12,7 @@ The pins follow the C3 map of [ADR-012](../../docs/adr/012-esp32-c3-pin-map.md).
 
 - Nothing else is fitted: no pogos, no B3F, no LED.
 - With the `c3` rig attached too, pass `--port`, because detection cannot tell two C3 SuperMinis apart.
-- A MAC pin in the git-ignored `bench/bench.local.toml` replaces `--port` once the runner pin moves past `v0.6.0`.
+- A MAC pin in the git-ignored `bench/bench.local.toml` replaces `--port`.
 
 ```sh
 just bench c3-rotary rotary --unattended --port <port>

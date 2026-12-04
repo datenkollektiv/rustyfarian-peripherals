@@ -63,7 +63,7 @@
 //!   makes retuning the *same* timer while a *long-lived* channel still holds
 //!   it a compile error (verified against the then-pinned esp-hal 1.1.0 sources —
 //!   `rustc` rejects it: "cannot borrow `timer` as mutable because it is also
-//!   borrowed as immutable" — and re-checked on 1.2.2, whose `Channel` still
+//!   borrowed as immutable" — and re-checked on 1.2.3, whose `Channel` still
 //!   holds `Option<&'a dyn TimerIFace<S>>`). Declaring the channel fresh inside
 //!   each note's branch means its borrow of `timer` ends before the *next*
 //!   note's `timer.configure()` call.

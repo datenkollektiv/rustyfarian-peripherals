@@ -8,6 +8,9 @@ targeting ESP32-C3 / C6 (RISC-V) and ESP32 / S3 (Xtensa).
 Covers: build verification, dependency updates, security scanning, CI/CD status,
 device-target compile validation, hardware validation, and toolchain freshness.
 
+Since 2026-12 the esp stack, the family crate lines and the tool tags come from a family **wave** (rustyfarian-ci `conventions/wave.md`, `conventions/waves/<name>.toml`); the root `Cargo.toml` declares the wave it is built against, and `RUSTYFARIAN_CI=<checkout> rustyfarian-cli wave check` compares requirements and pins with it.
+A wave crate is never bumped on its own: a newer upstream release is the signal to plan the next wave.
+
 The first end-to-end cycle ran on 2026-09-25; the artefacts in [`audit/`](audit/)
 (git-ignored) serve as concrete templates for the audit / plan / maintenance file
 structure. The sibling `rustyfarian-ws2812` runs the same protocol and pins the
@@ -73,12 +76,13 @@ reflect the actual semantics.
 - `micromath` is `tamer`'s only floating-point dependency (behind `tilt`; see ADR-003).
 - `log`, `anyhow` — std-only, used by the ESP-IDF tier; caret ranges, refreshed by `just update`.
 
-### ESP-IDF stack (exact pins)
-- `esp-idf-hal`, `esp-idf-svc`, `esp-idf-sys`, `embuild` move together.
+### ESP-IDF stack (wave lines, caret requirements)
+- `esp-idf-hal`, `esp-idf-svc`, `esp-idf-sys`, `embuild` move together, with the wave; never with `=`, because two libraries with different exact pins cannot be combined.
+- `esp-idf-sys` 0.39 on ESP-IDF v6 needs `--cfg espidf_picolibc` on every `*-espidf` target (`.cargo/config.toml`).
 - Each `esp-idf-hal` minor requires a matching `esp-idf-sys` minor and an `embuild` floor.
 - `esp-idf-svc` requires the same `esp-idf-hal` minor.
 - Bump all four in one diff.
-- `critical-section = "=1.2.0"` stays pinned exactly for the esp-hal tier, whose rotary ISR relies on esp-hal's ISR-safe impl (`esp_sync::RawMutex`).
+- `critical-section = "1.2"` (caret, as in the siblings): the esp-hal tier's rotary ISR relies on esp-hal's ISR-safe impl (`esp_sync::RawMutex`), which comes from the provider, not from the version.
 - The ESP-IDF tier no longer uses `critical_section` (its provider is a FreeRTOS mutex, not ISR-safe; see ADR-006 "ISR-safe lock").
 - On every `esp-idf-hal` bump re-read `src/interrupt.rs` (`IsrCriticalSection` enter/exit and its chip `cfg`s) at the new tag.
 - On an ESP-IDF bump also re-read the FreeRTOS port's `xPortEnterCriticalTimeout` / `vPortExitCritical`.
@@ -91,7 +95,7 @@ reflect the actual semantics.
 - `esp-hal` itself often lands a week after the companion crates.
 - Pre-1.0 companions signal breaking changes with minor bumps; `esp-hal` minors (1.1 → 1.2) do too.
 - Read the `CHANGELOG.md` at the new tag for the ADC, LEDC, I2C, GPIO, `delay` and `time` entries, the peripherals this tier's examples use.
-- `esp-rtos`, `embassy-executor`, `embassy-time`, `embassy-futures` are exact-pinned (library drivers do not depend on them; only the `embassy`-feature examples do).
+- `esp-rtos`, `embassy-executor`, `embassy-time` are exact-pinned where the wave is, `embassy-futures` is a caret (library drivers do not depend on them; only the `embassy`-feature examples do).
 - They move with the esp-hal wave and stay in sync with the sibling repos' release cycle.
 - `esp-hal` may raise its `rust-version`; the hardware tiers follow it, `tamer` does not (see MSRV policy below).
 
@@ -166,7 +170,7 @@ Review during quarterly cycles:
 - [ ] Device-target compile checks and the example spot-check list.
 - [ ] Hardware retest of at least one example per tier on an attached board.
 - [ ] Re-evaluate `deny.toml` ignores; review `docs/project-lore.md` for accuracy.
-- [ ] Compare pins with `rustyfarian-ws2812` — the siblings should sit on the same wave.
+- [ ] `rustyfarian-cli wave check` against the current wave is clean; a newer wave means a wave move (declaration, requirements, pins and workflows in one change).
 
 ## Maintenance Protocol
 Each cycle produces three files in `audit/` (git-ignored — internal logs):

@@ -48,7 +48,7 @@ Status: implemented; C6 → C3 NEC end to end passed on hardware (2026-11-21), R
 - Headerless codecs cannot tolerate a truncated first mark.
 
 ## Carrier-clock evidence
-- esp-hal 1.2.2 writes `carrier_high` / `carrier_low` raw to the `CHn_CARRIER_DUTY` register and documents them only as "ticks"; the channel divider is a separate register.
+- esp-hal 1.2.3 writes `carrier_high` / `carrier_low` raw to the `CHn_CARRIER_DUTY` register and documents them only as "ticks"; the channel divider is a separate register.
 - ESP-IDF v5.3.2 `rmt_tx.c` computes the TX carrier from `group->resolution_hz` ("carrier module works base on group clock").
 - The group divider is 1 there, so that is the unscaled source clock, the equivalent of the `Rmt::new` frequency.
 - The legacy IDF driver does the same (`rmt_source_clk_hz / carrier_freq_hz`).
@@ -56,7 +56,7 @@ Status: implemented; C6 → C3 NEC end to end passed on hardware (2026-11-21), R
 - At 80 MHz and 38 kHz: total 2105 ticks, high 694, low 1411, about 38.00 kHz and 32.97 %.
 - esp-hal writes the half-periods raw, with no `- 1`; if the TRM counts `N + 1` ticks the carrier is about 0.1 % off, which the scope check also covers.
 - This is source-derived only.
-- C6 (esp-hal 1.2.2): the default RMT source is PLL_F80M, selected by PCR `rmt_sclk_sel = 1` with `sclk_div_num = 0`, so `Rmt::new(.., IR_RMT_CLOCK)` holds 80 MHz.
+- C6 (esp-hal 1.2.3): the default RMT source is PLL_F80M, selected by PCR `rmt_sclk_sel = 1` with `sclk_div_num = 0`, so `Rmt::new(.., IR_RMT_CLOCK)` holds 80 MHz.
 - `rmt.frequency()` returns the stored rate derived from the 80 MHz constant, not a hardware read-back; the C6 ESP-IDF `rmt_ll.h` writes the carrier ticks raw as well.
 - On the C3, a downstream receive bench printed `RMT clock 80000000 Hz` (2026-11-21).
 

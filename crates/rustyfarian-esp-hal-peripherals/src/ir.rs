@@ -18,12 +18,12 @@
 //!
 //! The TX carrier counts in the RMT *group* clock (the `Rmt::new` frequency),
 //! not in the divided channel clock.
-//! This is derived from the esp-hal 1.2.2 and ESP-IDF sources and is **not yet
+//! This is derived from the esp-hal 1.2.3 and ESP-IDF sources and is **not yet
 //! confirmed on hardware**: check for 38 kHz / 33 % on a scope or a TSOP
 //! (see `docs/features/ir-codec-v1.md`).
 //! A carrier near 475 Hz would mean the channel clock is used instead.
 //! The half-periods are written to `carrier_high` / `carrier_low` unadjusted
-//! (esp-hal 1.2.2 applies no `- 1`), and whether the TRM counts `N` or `N + 1`
+//! (esp-hal 1.2.3 applies no `- 1`), and whether the TRM counts `N` or `N + 1`
 //! ticks is unverified: at most about 0.1 % off, to be covered by the same scope check.
 //!
 //! # Limits
@@ -363,7 +363,7 @@ impl<'d, const CODES: usize, const PULSES: usize> IrReceiver<'d, CODES, PULSES> 
     /// plus the larger of the idle time and 10 ms.
     /// Use timeouts well above that wait: with the default 20 ms idle, a
     /// `receive(5)` loop spends about 25 ms per call and listens for only 5 ms of it.
-    /// esp-hal 1.2.2 cannot stop an RX reception at once on the ESP32-C3: a
+    /// esp-hal 1.2.3 cannot stop an RX reception at once on the ESP32-C3: a
     /// reception re-armed within about a millisecond of the abort captured only
     /// the last one or two codes of the next frame, while a 10 ms or longer
     /// pause captured every frame whole (C6 transmitter, C3 receiver, 2026-11-21).
