@@ -1,0 +1,47 @@
+# IRAM-safe rotary ISR under NVS flash writes, both phases in one boot (unattended).
+# The firmware drives the encoder pads itself with a hardware LEDC quadrature stimulus (400 edges/s),
+# so no one turns the knob and the pads are open drain: a hand on the knob must stay off it.
+# A thread writes NVS once per FreeRTOS tick (10 ms) (erase and program, so the flash cache goes off).
+# Phase 1 `mode=default` is the negative control and must lose edges; phase 2 `mode=iram` must lose none.
+# `WIN` lines carry per-window deltas (about 2 s): window boundaries are counted stimulus edges, so `exp_edges` (window length divided by the edge period, rounded) is the exact number of edges generated, and `lost` is that minus the observed edges.
+# `ok=1` needs `align=1` (both boundaries on a cleanly timed edge), `resid_us` within 500, `edges` equal to `exp_edges`, `drift=0`, and a detent delta in the latched direction within one detent of `det_exp`.
+# `drift` is cumulative inside the firmware, so one loss turns every later window `ok=0`; the line itself is still a per-window line.
+# Only `WIN` lines are judged: `HB` carries cumulative counters, so a reject on one would fail every later step.
+# The stall threshold (20 ms, two FreeRTOS ticks) proves a flash window happened: a window with a sector erase showed 25 to 37 ms on the remote bench boards, one without about 10 ms.
+# The control phase lasts 8 windows (about 16 s) from boot; steps follow the firmware's order.
+examples = ["idf_c3_rotary_nvs"]
+
+[[step]]
+say = "Wait for the banner"
+expect = 'ready \(A=GPIO0 B=GPIO1 BTN=GPIO5\) rotary-nvs'
+timeout = 10
+optional = true
+arm = false
+
+[[step]]
+say = "Control phase: the plain ISR service must lose edges and the flash window must show as a stall"
+expect = ['WIN \d+ mode=default .*lost=[1-9]', 'WIN \d+ mode=default .*stall_max_ms=([2-9]\d|\d{3,})']
+reject = 'PANIC|panicked at|Guru Meditation|abort\(\) was called|WDT|ESP-ROM:|rst:0x|Cache disabled|ERR '
+timeout = 60
+arm = false
+
+[[step]]
+say = "IRAM phase: no edge lost while NVS is written"
+expect = 'WIN \d+ mode=iram .*lost=0 ok=1 writes=[1-9]\d* werr=0'
+reject = 'WIN \d+ mode=iram .*ok=0|WIN \d+ mode=iram .* det=0 |WIN \d+ mode=iram .*writes=0 |WIN \d+ mode=iram .*skipped=[1-9]|PANIC|panicked at|Guru Meditation|abort\(\) was called|WDT|ESP-ROM:|rst:0x|Cache disabled|ERR '
+timeout = 60
+arm = false
+
+# Eight minutes of writes (the whole check must fit the remote bench's 600 s job limit): every window must stay whole, and the firmware must neither panic nor reset.
+[[step]]
+say = "Long run: 8 minutes of NVS writes, no lost edge, no skip, no reset"
+duration = 480
+reject = 'WIN \d+ mode=iram .*ok=0|WIN \d+ mode=iram .* det=0 |WIN \d+ mode=iram .*writes=0 |WIN \d+ mode=iram .*skipped=[1-9]|WIN \d+ mode=iram .*werr=[1-9]|PANIC|panicked at|Guru Meditation|abort\(\) was called|WDT|ESP-ROM:|rst:0x|Cache disabled|ERR '
+arm = false
+
+[[step]]
+say = "The heartbeat still arrives, with writes counted"
+expect = 'HB mode=iram windows=\d+ edges=\d+ skipped=\d+ writes=[1-9]\d* werr=\d+'
+reject = 'PANIC|panicked at|Guru Meditation|abort\(\) was called|WDT|ESP-ROM:|rst:0x|ERR '
+timeout = 15
+arm = false

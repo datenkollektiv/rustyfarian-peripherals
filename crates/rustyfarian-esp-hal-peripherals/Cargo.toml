@@ -115,6 +115,9 @@ tamer = { workspace = true }
 embedded-hal = { workspace = true }
 esp-hal = { workspace = true, features = ["unstable"] }
 esp-bootloader-esp-idf = { workspace = true }
+# Not used directly: holds the transitive `esp-rom-sys` below 0.1.6, which needs
+# rustc 1.100 (see the workspace Cargo.toml).
+esp-rom-sys = { workspace = true }
 # Guards the `rotary::InterruptEncoder` decoder slot shared with the GPIO ISR.
 critical-section = { workspace = true }
 # `analog::AdcReader` blocks on esp-hal's `nb`-style one-shot ADC read.

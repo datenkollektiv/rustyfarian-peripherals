@@ -31,22 +31,33 @@
 //! persistent, non-one-shot edge interrupts registered directly against the
 //! ESP-IDF C API.
 //!
-//! # IRAM caveat (known v1 limitation)
+//! # Flash-cache windows and IRAM-safe mode
 //!
-//! [`encoder_isr_trampoline`] is *not* IRAM-resident, and this driver installs
-//! the GPIO ISR service *without* `ESP_INTR_FLAG_IRAM`. ESP-IDF masks every
-//! non-IRAM interrupt while the flash cache is disabled (an NVS or OTA write),
-//! so edges arriving in that window are **deferred, not executed from flash**:
-//! the GPIO status bit latches and the handler runs once the cache is back.
-//! Several edges in one window coalesce into a single sample, so the decoder
-//! may drop or misread a detent during a flash write — a glitch, not a crash.
+//! ESP-IDF masks every non-IRAM interrupt while the flash cache is disabled
+//! (an NVS or OTA write).
+//! The ISR body of this driver is always placed in IRAM (`.iram1`), reads the pins straight from the GPIO input register, and touches only IRAM/DRAM state, so it can run with the cache off.
+//! Whether it *is* allowed to run in that window depends on how the shared GPIO ISR service was installed, and that is a process-global choice:
 //!
-//! It *does* crash if the shared GPIO ISR service was installed with
-//! `ESP_INTR_FLAG_IRAM` by other code before this driver ran (the flag is
-//! process-global and first-caller-wins): the flash-resident handler then
-//! executes with the cache off. `esp-idf-hal` defaults that flag to `0`; do
-//! not enable it elsewhere in an application that also uses this encoder.
-//! An IRAM-safe variant is roadmapped as an opt-in follow-up.
+//! - **Default** ([`EncoderConfig::iram_isr`] `= false`): the service is installed with flags `0`.
+//!   Edges that arrive during a flash-cache-off window are deferred, not executed from flash: the GPIO status bit latches and the handler runs once the cache is back.
+//!   Several edges in one window coalesce into a single sample, so a detent may be dropped or misread during a flash write — a glitch, not a crash.
+//! - **IRAM-safe** ([`EncoderConfig::iram_isr`] `= true`): the service is installed with `ESP_INTR_FLAG_IRAM`, so edges are serviced with the cache off and no detent is dropped.
+//!   The flag is process-global, so the application thereby promises that *every* GPIO handler in the firmware is IRAM-safe.
+//!   `esp-idf-hal`'s `PinDriver` interrupt handler is flash-resident and is **not**.
+//!   Create the IRAM-mode [`Encoder`] before any `PinDriver::enable_interrupt`; otherwise `esp-idf-hal` has already installed the service with flags `0` and construction fails with [`EncoderError::IsrServiceAlreadyInstalled`].
+//!   IRAM mode needs a build of this crate with `opt-level` 1 or more and debug assertions off (`--release`): at `opt-level = 0` the ISR calls flash-resident `core` atomics, and debug assertions add `core` UB-check calls to it (panic paths into flash at `opt-level` 1 and `s`, and at `opt-level = "z"` an out-of-line `read_volatile` on the normal path).
+//!   In either build [`Encoder::new_with_config`] returns [`EncoderError::IramIsrUnoptimisedBuild`].
+//!   The same error is returned in default mode in such a build whenever the GPIO ISR service already exists, even if an earlier [`Encoder`] installed it: its flags cannot be read, it may have been replaced since, and with the IRAM flag it would run this ISR with the cache off.
+//!   So a build like that supports one default-mode encoder, created before any other GPIO interrupt user; a profile override for this crate (`opt-level = 1`, `debug-assertions = false`) lifts the limit.
+//!   The ISR context is allocated with `heap_caps_malloc(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)`, so it is in internal RAM even when external RAM is in the allocator; if there is none, construction fails with [`EncoderError::NoInternalMemory`].
+//!   On RISC-V chips without hardware atomics (ESP32-C3) the ISR calls `__atomic_load_4` / `__atomic_store_4`, which sit in IRAM only while `CONFIG_LIBC_MISC_IN_IRAM=y` (the ESP-IDF default; the option is user-visible only with `CONFIG_SPI_FLASH_AUTO_SUSPEND`).
+//!   A firmware must not turn it off while using IRAM mode.
+//!   `just check-isr-placement` checks direct references only, so it cannot see this dependency in a downstream build.
+//!   The application must also not call `gpio_uninstall_isr_service` while IRAM mode is in use: `esp-idf-hal` reinstalls the service lazily with flags `0`, and this crate cannot detect that.
+//!
+//! The ISR placement and register read are in effect in both modes, so a default-mode [`Encoder`] is expected to survive someone else installing the service with the IRAM flag (not validated on hardware).
+//! That holds only for a flash-free build of the ISR, which is why a default-mode encoder in an `opt-level = 0` or debug-assertions build refuses every service its own construction did not install.
+//! `just check-isr-placement` verifies the built ISR (symbol `rustyfarian_rotary_isr`) has no reference into flash.
 //!
 //! # Tier-agnostic use
 //!
@@ -60,10 +71,12 @@ use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::fmt;
 use core::mem::ManuallyDrop;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use core::ops::Deref;
+use core::ptr::NonNull;
+use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use esp_idf_hal::gpio::{Input, InputPin, OutputPin, PinDriver, Pull};
-use esp_idf_hal::interrupt::IsrCriticalSection;
 use esp_idf_sys::{esp_err_t, EspError};
 
 use tamer::button::ButtonDecoder;
@@ -71,143 +84,251 @@ pub use tamer::button::ButtonEvent;
 use tamer::rotary::QuadratureDecoder;
 pub use tamer::rotary::{EncoderDirection, NoopRotaryEncoder, RotaryEncoder};
 
-/// A value guarded by an ISR-safe [`IsrCriticalSection`].
+/// Upper bound on the busy-wait for an in-flight ISR in [`wait_idle`].
 ///
-/// This is deliberately *not* `critical_section::Mutex`: on ESP-IDF the
-/// `critical-section` provider (`esp-idf-hal`'s `EspCriticalSection`, enabled
-/// via `esp-idf-svc`'s `critical-section` feature) is a FreeRTOS recursive
-/// mutex. Taking or giving it from an ISR is invalid — the ISR acts as
-/// whichever task it interrupted, so it can block inside the ISR, wake a
-/// waiting task from ISR context (the `xTaskRemoveFromEventList` crash seen on
-/// ESP32-S3), or "recursively" re-enter a section the interrupted task holds.
+/// One ISR invocation takes microseconds, so this is orders of magnitude more
+/// than needed; it exists only so a wedged core cannot hang `set_position` /
+/// `Drop` forever.
+const IDLE_SPIN_LIMIT: u32 = 10_000_000;
+
+/// Address and bit mask of one pin's level in the GPIO input register.
 ///
-/// [`IsrCriticalSection`] masks interrupts on the calling core and, on
-/// dual-core chips, also takes a `portMUX_TYPE` spinlock
-/// (`xPortEnterCriticalTimeout` / `vPortExitCritical`, the functions behind
-/// `portENTER_CRITICAL_ISR`); on C3 / C6 (no mux branch in esp-idf-hal) it only
-/// masks interrupts (`vPortEnterCritical`). Both are valid in ISR and task context. While a task
-/// holds it, the ISR cannot run on that core; while the ISR holds it, a task
-/// (or ISR) on the other core spins until it is released.
-///
-/// The section nests on the same core, so [`lock`](Self::lock) must never be
-/// called re-entrantly on the same instance (that would alias the `&mut T`).
-/// No closure in this module calls it again.
-struct IsrLocked<T> {
-    cs: IsrCriticalSection,
-    value: UnsafeCell<T>,
+/// Computed once at construction so the ISR reads the pin with a single
+/// volatile load and never calls into the (flash-resident) `gpio_get_level`.
+#[derive(Clone, Copy)]
+struct PinReg {
+    /// Address of `GPIO_IN_REG` or `GPIO_IN1_REG`.
+    addr: usize,
+    /// Bit of the pin inside that register.
+    mask: u32,
 }
 
-// SAFETY: every access to `value` goes through `lock`, which holds `cs` and is
-// therefore mutually exclusive across cores and against ISRs on the same core.
-unsafe impl<T: Send> Sync for IsrLocked<T> {}
-
-impl<T> IsrLocked<T> {
-    fn new(value: T) -> Self {
-        Self {
-            cs: IsrCriticalSection::new(),
-            value: UnsafeCell::new(value),
+impl PinReg {
+    /// Locates `pin` in the GPIO input registers of the current chip, or
+    /// `None` if the pin number is not representable on it.
+    ///
+    /// Pins 0-31 live in `GPIO_IN_REG` on every chip.
+    /// Pins 32 and above live in `GPIO_IN1_REG`, which exists on ESP32 and S3 only; C3 and C6 have no such pin.
+    fn locate(pin: i32) -> Option<Self> {
+        let n = u32::try_from(pin).ok()?;
+        if n < 32 {
+            return Some(Self {
+                addr: esp_idf_sys::GPIO_IN_REG as usize,
+                mask: 1 << n,
+            });
         }
+        #[cfg(any(esp32, esp32s3))]
+        if n < 64 {
+            return Some(Self {
+                addr: esp_idf_sys::GPIO_IN1_REG as usize,
+                mask: 1 << (n - 32),
+            });
+        }
+        None
     }
 
-    /// Runs `f` with exclusive access to the value, inside the critical
-    /// section. Keep `f` short: interrupts are masked on this core for its
-    /// whole duration.
-    fn lock<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let _guard = self.cs.enter();
-        // SAFETY: `cs` is held for the lifetime of this borrow, and `lock` is
-        // never called re-entrantly (see the type docs).
-        f(unsafe { &mut *self.value.get() })
+    /// Reads the pin level straight from the input register.
+    #[inline(always)]
+    fn is_high(self) -> bool {
+        // SAFETY: `addr` is the address of a memory-mapped GPIO input register
+        // taken from the chip's `esp-idf-sys` constants (see `locate`); it is
+        // always mapped, word-aligned and read-only, so a volatile 32-bit read
+        // is valid from task and interrupt context alike.
+        unsafe { core::ptr::read_volatile(self.addr as *const u32) & self.mask != 0 }
     }
 }
 
 /// Per-instance state shared between the GPIO ISR and the owning [`Encoder`].
 ///
-/// Allocated once on the heap (`Box<IsrContext>`) so its address is stable
-/// for the lifetime of the armed interrupts: a `*mut c_void` pointer to this
-/// struct is registered with `gpio_isr_handler_add` for both the A and B
+/// Allocated once on the heap, inside an [`IsrContextBox`], so its address is
+/// stable for the lifetime of the armed interrupts: a `*mut c_void` pointer to
+/// this struct is registered with `gpio_isr_handler_add` for both the A and B
 /// pins. It must never be embedded by value in [`Encoder`], because
 /// `Encoder::new_with_config` returning `Self` by value would move it and
 /// invalidate the pointer already handed to ESP-IDF.
+///
+/// The allocation is made with `heap_caps_malloc(MALLOC_CAP_INTERNAL |
+/// MALLOC_CAP_8BIT)`, never with the global allocator: with external RAM in
+/// the allocator (`CONFIG_SPIRAM_USE_MALLOC`, or an exhausted internal heap
+/// falling back to SPIRAM) an ordinary `Box` can land in PSRAM, which is
+/// cache-mapped, and the ISR's first store would fault in a cache-off window.
+///
+/// # Ownership protocol
+///
+/// `decoder` has a single owner at a time, selected by `gate`:
+///
+/// - `gate == 1`: the ISR owns it.
+/// - `gate == 0`: the task owns it; the ISR returns without touching it.
+///
+/// The ISR announces itself with `busy` *before* it reads `gate`; a task that
+/// closes the gate then waits for `busy == 0`.
+/// With all four accesses `SeqCst` (the store-buffering pattern), either the ISR sees the closed gate and backs off, or the task sees `busy == 1` and waits, so the two never touch `decoder` together.
+/// Everything the task reads while the ISR may run is an atomic mirror.
 struct IsrContext {
-    /// The quadrature decoder, guarded by an ISR-safe critical section so the
-    /// ISR and (via [`Encoder::set_position`] / [`Encoder::reset`]) the main
-    /// task never observe a torn update. The ISR's whole body runs inside this
-    /// lock, which is what makes it the teardown barrier in `release_ctx`.
-    decoder: IsrLocked<QuadratureDecoder>,
-    /// Accumulated encoder position, mirrored out of `decoder` on every
-    /// confirmed detent so [`Encoder::position`] is a lock-free atomic load.
+    /// The quadrature decoder; see the ownership protocol above.
+    decoder: UnsafeCell<QuadratureDecoder>,
+    /// Accumulated position, mirrored out of `decoder` by the ISR after every
+    /// sample so [`Encoder::position`] is a lock-free atomic load.
     position: AtomicI32,
-    /// Total ISR invocations since the interrupts were armed (diagnostics).
+    /// Mirror of [`QuadratureDecoder::edge_count`], written by the ISR.
+    edges: AtomicU32,
+    /// Mirror of [`QuadratureDecoder::skipped_count`], written by the ISR.
+    skipped: AtomicU32,
+    /// Total ISR invocations that sampled the pins (diagnostics). Written only
+    /// by the ISR, so a load/store pair replaces `fetch_add`.
     isr_count: AtomicU32,
-    /// Tombstone flag: `false` before both pins are fully armed and after
-    /// [`Encoder::drop`] begins teardown. The ISR checks this first and
-    /// returns immediately when `false`, so it never touches `decoder` /
-    /// `position` / `isr_count` outside the window in which they are known
-    /// to be alive and consistent.
-    armed: AtomicBool,
+    /// `1` while the ISR may use `decoder`; `0` before both pins are fully
+    /// armed, while the task owns `decoder`, and once teardown has begun.
+    gate: AtomicU32,
+    /// `1` while an ISR invocation is between its entry and exit stores.
+    busy: AtomicU32,
+    /// Input-register location of the A pin.
+    reg_a: PinReg,
+    /// Input-register location of the B pin.
+    reg_b: PinReg,
     /// GPIO number of the A pin, captured at construction.
     pin_a: i32,
     /// GPIO number of the B pin, captured at construction.
     pin_b: i32,
 }
 
+// SAFETY: every field except `decoder` is an atomic or plain `Copy` data.
+// `decoder` is only accessed by whichever side owns it under the gate/busy
+// protocol documented on `IsrContext`, which excludes concurrent access across
+// cores and against the ISR.
+unsafe impl Sync for IsrContext {}
+
+/// Largest alignment `heap_caps_malloc` guarantees (its blocks are 4-byte aligned).
+const HEAP_CAPS_ALIGN: usize = 4;
+
+// `IsrContextBox` does not over-align the allocation, so the type must not need more
+// than `heap_caps_malloc` provides.
+const _: () = assert!(core::mem::align_of::<IsrContext>() <= HEAP_CAPS_ALIGN);
+
+/// Owning pointer to an [`IsrContext`] in internal RAM.
+///
+/// Like `Box<IsrContext>`, but the memory comes from `heap_caps_malloc` with `MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT`, which cannot return PSRAM.
+/// Dropping it runs the context's destructor and calls `heap_caps_free`; teardown code that must leak holds it in a `ManuallyDrop` and simply does not drop it.
+struct IsrContextBox {
+    /// Non-null, aligned (see [`HEAP_CAPS_ALIGN`]), initialised, and owned.
+    ptr: NonNull<IsrContext>,
+}
+
+impl IsrContextBox {
+    /// Moves `value` into a fresh internal-RAM allocation.
+    ///
+    /// Returns `None` if no internal RAM is available; `value` is then dropped.
+    fn new(value: IsrContext) -> Option<Self> {
+        // SAFETY: plain allocation call; the size is that of `IsrContext`, and
+        // the result is checked for NULL before use.
+        let raw = unsafe {
+            esp_idf_svc::sys::heap_caps_malloc(
+                core::mem::size_of::<IsrContext>(),
+                esp_idf_svc::sys::MALLOC_CAP_INTERNAL | esp_idf_svc::sys::MALLOC_CAP_8BIT,
+            )
+        };
+        let ptr = NonNull::new(raw.cast::<IsrContext>())?;
+        // SAFETY: `ptr` is a fresh allocation of `size_of::<IsrContext>()` bytes
+        // aligned to at least `HEAP_CAPS_ALIGN`, which the const assertion above
+        // shows is enough for `IsrContext`; nothing else refers to it, and it
+        // holds no value that needs dropping.
+        unsafe { ptr.as_ptr().write(value) };
+        Some(Self { ptr })
+    }
+
+    /// Raw pointer to the context, with the provenance of the allocation.
+    fn as_ptr(&self) -> *mut IsrContext {
+        self.ptr.as_ptr()
+    }
+}
+
+impl Deref for IsrContextBox {
+    type Target = IsrContext;
+
+    fn deref(&self) -> &IsrContext {
+        // SAFETY: `ptr` is non-null, aligned and initialised (see `new`), and
+        // stays allocated until `drop`, which needs `&mut self`.
+        unsafe { self.ptr.as_ref() }
+    }
+}
+
+impl Drop for IsrContextBox {
+    fn drop(&mut self) {
+        // SAFETY: `ptr` holds an initialised `IsrContext` allocated by
+        // `heap_caps_malloc` in `new`, is dropped exactly once (here), and is
+        // never used again. The destructor runs before the memory is freed.
+        unsafe {
+            core::ptr::drop_in_place(self.ptr.as_ptr());
+            esp_idf_svc::sys::heap_caps_free(self.ptr.as_ptr().cast::<c_void>());
+        }
+    }
+}
+
+// SAFETY: `IsrContextBox` uniquely owns its `IsrContext` exactly as a
+// `Box<IsrContext>` does, and `IsrContext` is `Send` (and `Sync`, above), so
+// moving or sharing the owner across threads is as sound as for the `Box`.
+unsafe impl Send for IsrContextBox {}
+// SAFETY: as for `Send`; shared access only yields `&IsrContext`, which is `Sync`.
+unsafe impl Sync for IsrContextBox {}
+
+/// Waits until no ISR invocation is in flight, bounded by [`IDLE_SPIN_LIMIT`].
+///
+/// Returns `false` on timeout. The caller must have closed `ctx.gate` first,
+/// otherwise a fresh invocation can start right after this returns.
+fn wait_idle(ctx: &IsrContext) -> bool {
+    for _ in 0..IDLE_SPIN_LIMIT {
+        if ctx.busy.load(Ordering::SeqCst) == 0 {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
+    false
+}
+
 /// ISR body — shared by both the A and B pin interrupts.
 ///
-/// Reads current GPIO levels via `gpio_get_level` (safe in ISR context),
-/// feeds the quadrature decoder, and mirrors any confirmed detent onto the
-/// atomic position counter. Performs no allocation, no clock reads, and no
-/// blocking calls; the lock can briefly spin while task code on the other core
-/// holds it (a few instructions in `set_position` or the teardown barrier).
+/// Placed inline into [`encoder_isr_trampoline`] (and thus into IRAM). Reads
+/// the pin levels from the GPIO input register, feeds the quadrature decoder
+/// and publishes the results through atomics. It performs no allocation, no
+/// logging, no indexing and no checked arithmetic (each of which could pull in
+/// a flash-resident call), takes no lock and never blocks.
 ///
-/// The entire body — the tombstone check *and* every subsequent touch of
-/// `ctx` — runs inside a single `ctx.decoder.lock` call. This is
-/// load-bearing, not just a locking convenience for `decoder`: [`Drop`]'s
-/// teardown barrier is itself a `ctx.decoder.lock(|_| {})` call, and the
-/// [`IsrLocked`] section is mutually exclusive across cores. Keeping every
-/// access to `ctx` inside the same section means the `Drop` barrier cannot
-/// return — and therefore cannot let `ctx` be freed — while any invocation of
-/// this function that has already entered the section is still running.
-/// Splitting `ctx` accesses across multiple sections (or leaving any of them
-/// outside one entirely) would reopen a window in which `Drop` observes no
-/// contention, frees `ctx`, and a not-yet-finished ISR invocation then
-/// touches freed memory.
-///
-/// It must never use `critical_section::with`: on ESP-IDF that is a FreeRTOS
-/// mutex and is not ISR-safe (see [`IsrLocked`]).
+/// Atomics are restricted to 32-bit `load` / `store`: on RISC-V without the
+/// `A` extension (C3) those lower to plain accesses or to `__atomic_*_4`
+/// helpers that ESP-IDF keeps in IRAM, whereas read-modify-write on narrower
+/// types is not guaranteed to be.
+#[inline(always)]
 fn encoder_isr(ctx: &IsrContext) {
-    ctx.decoder.lock(|decoder| {
-        // Tombstone check: bail out before touching anything else if the
-        // `Encoder` is not yet fully armed or is mid-teardown.
-        if !ctx.armed.load(Ordering::Acquire) {
-            return;
-        }
+    ctx.busy.store(1, Ordering::SeqCst);
+    if ctx.gate.load(Ordering::SeqCst) != 0 {
+        let a = ctx.reg_a.is_high();
+        let b = ctx.reg_b.is_high();
 
-        // SAFETY: gpio_get_level reads a GPIO input-level hardware register
-        // directly; this is safe to call from interrupt context. `ctx.pin_a`
-        // / `ctx.pin_b` are valid GPIO numbers captured from live
-        // `PinDriver`s in `Encoder::new_with_config`, before either
-        // interrupt was armed.
-        let a = unsafe { esp_idf_svc::sys::gpio_get_level(ctx.pin_a) } != 0;
-        let b = unsafe { esp_idf_svc::sys::gpio_get_level(ctx.pin_b) } != 0;
+        // SAFETY: the gate is open and `busy` is already published, so under
+        // the protocol on `IsrContext` the ISR is the sole accessor of
+        // `decoder`. Only one core runs this ISR (the GPIO service routes every
+        // pin interrupt to the core that installed it), so invocations do not
+        // overlap each other either.
+        let decoder = unsafe { &mut *ctx.decoder.get() };
+        let _ = decoder.update(a, b);
 
-        // The mirror's `fetch_add` / `fetch_sub` wrap like the decoder's position.
-        if let Some(direction) = decoder.update(a, b) {
-            match direction {
-                EncoderDirection::Clockwise => {
-                    ctx.position.fetch_add(1, Ordering::Relaxed);
-                }
-                EncoderDirection::CounterClockwise => {
-                    ctx.position.fetch_sub(1, Ordering::Relaxed);
-                }
-            }
-        }
-
-        ctx.isr_count.fetch_add(1, Ordering::Relaxed);
-    });
+        ctx.position.store(decoder.position(), Ordering::Relaxed);
+        ctx.edges.store(decoder.edge_count(), Ordering::Relaxed);
+        ctx.skipped
+            .store(decoder.skipped_count(), Ordering::Relaxed);
+        ctx.isr_count.store(
+            ctx.isr_count.load(Ordering::Relaxed).wrapping_add(1),
+            Ordering::Relaxed,
+        );
+    }
+    ctx.busy.store(0, Ordering::Release);
 }
 
 /// C-ABI trampoline registered with `gpio_isr_handler_add` for both the A and
 /// B pins.
+///
+/// It lives in `.iram1.rustyfarian_rotary_isr` (and, on Xtensa, its literal pool in `.iram1.rustyfarian_rotary_isr.literal`), which the ESP-IDF linker script places in `.iram0.text`.
+/// The exported symbol name `rustyfarian_rotary_isr` is fixed so `just check-isr-placement` can find it; `#[inline(never)]` keeps it a real symbol.
 ///
 /// # Safety
 ///
@@ -216,12 +337,9 @@ fn encoder_isr(ctx: &IsrContext) {
 /// same pointer is registered for both pins in `Encoder::new_with_config`.
 /// The referenced `IsrContext` must remain valid for every call to this
 /// function until both pins have been disarmed and the teardown barriers
-/// (critical section, plus IPC on dual-core) have completed;
-/// `Encoder::drop` upholds this
-/// ordering. The function body only reaches into `IsrContext` through
-/// atomics and an ISR-safe [`IsrLocked`] section, allocates nothing, and calls no
-/// blocking or non-reentrant ESP-IDF API, so it is safe to execute in
-/// interrupt context.
+/// (gate/busy quiesce, plus IPC on dual-core) have completed;
+/// `Encoder::drop` upholds this ordering.
+/// The body only reaches into `IsrContext` through atomics and, under the gate/busy protocol, the decoder; it allocates nothing and calls no blocking or non-reentrant ESP-IDF API.
 ///
 /// `arg` may be NULL: ESP-IDF v6.1's `gpio_isr_loop` (`gpio.c` lines
 /// 531-532, the same code as v5.3.3) tests `gpio_isr_func[n].fn != NULL` and
@@ -234,6 +352,9 @@ fn encoder_isr(ctx: &IsrContext) {
 /// This safety argument depends on that `gpio.c` source and must be
 /// re-verified on every ESP-IDF bump (`ESP_IDF_VERSION` in
 /// `.cargo/config.toml`).
+#[unsafe(link_section = ".iram1.rustyfarian_rotary_isr")]
+#[unsafe(export_name = "rustyfarian_rotary_isr")]
+#[inline(never)]
 unsafe extern "C" fn encoder_isr_trampoline(arg: *mut c_void) {
     if arg.is_null() {
         // A NULL arg means `gpio_isr_handler_remove` raced the dispatcher's
@@ -263,8 +384,9 @@ extern "C" fn noop_ipc(_arg: *mut c_void) {}
 /// the core of the first `gpio_install_isr_service` caller (lines 662-663),
 /// and IDF does not expose that core id. So on a dual-core chip a `Drop` on
 /// the *other* core can free the context after the ISR core has loaded `args`
-/// but before it has entered [`encoder_isr`]'s critical section, a window the
-/// lock barrier cannot see.
+/// but before the trampoline has executed its first store to `busy`, a window
+/// the gate/busy handshake cannot see (an ISR that has not run yet has
+/// published nothing).
 ///
 /// The IPC task of a core only runs once any ISR in flight on that core has
 /// returned, so a blocking no-op IPC call to each core proves no dispatch
@@ -302,8 +424,8 @@ fn ipc_isr_barrier() -> bool {
     true
 }
 
-/// Final step of teardown: publishes the tombstone, waits out any in-flight
-/// ISR, then frees the context, or leaks it if freeing cannot be proven safe.
+/// Final step of teardown: closes the gate, waits out any in-flight ISR, then
+/// frees the context, or leaks it if freeing cannot be proven safe.
 ///
 /// - `disarmed`: both `gpio_intr_disable` and `gpio_isr_handler_remove`
 ///   succeeded for every pin that may have had a handler registered. If not,
@@ -320,27 +442,30 @@ fn ipc_isr_barrier() -> bool {
 /// pins have been disarmed. It must not be called inside a critical section,
 /// with interrupts masked on either core, from an IPC callback, or with the
 /// scheduler suspended: `esp_ipc_call_blocking` would block indefinitely.
-fn release_ctx(ctx: &mut ManuallyDrop<Box<IsrContext>>, disarmed: bool, needs_ipc_barrier: bool) {
-    // Tombstone: an ISR that still runs (or fires despite the disarm) sees
-    // `armed == false` and returns without touching the context.
-    ctx.armed.store(false, Ordering::Release);
+fn release_ctx(ctx: &mut ManuallyDrop<IsrContextBox>, disarmed: bool, needs_ipc_barrier: bool) {
+    // Close the gate: an ISR that still runs (or fires despite the disarm)
+    // backs off without touching the decoder.
+    ctx.gate.store(0, Ordering::SeqCst);
 
     if !disarmed {
         log::error!("rotary teardown: GPIO disarm failed; leaking the ISR context");
         return;
     }
 
-    // Barrier 1 (single-core argument, defence in depth on dual-core): cannot
-    // return until any `encoder_isr` already inside its single `IsrLocked`
-    // section has exited. On dual-core this spins (interrupts masked on this
-    // core) rather than blocking, so the ISR never has to wake a task.
-    ctx.decoder.lock(|_| {});
+    // Barrier 1: any invocation that already published `busy` has finished.
+    if !wait_idle(ctx) {
+        log::error!(
+            "rotary teardown: ISR still busy after the spin limit; leaking the ISR context"
+        );
+        return;
+    }
 
     // Barrier 2 (dual-core): covers a dispatch that loaded `args` but has not
-    // yet entered `encoder_isr`'s critical section.
+    // yet published `busy`.
     if !needs_ipc_barrier || ipc_isr_barrier() {
         // SAFETY: every handler is removed, no ISR is in flight on any core,
-        // and `release_ctx` is called at most once per context.
+        // and `release_ctx` is called at most once per context. This runs
+        // `IsrContextBox::drop`, which drops the context and frees the memory.
         unsafe { ManuallyDrop::drop(ctx) };
     } else {
         // `Drop` cannot return an error. Freeing without the barrier risks a
@@ -349,25 +474,111 @@ fn release_ctx(ctx: &mut ManuallyDrop<Box<IsrContext>>, disarmed: bool, needs_ip
     }
 }
 
+/// How this crate last installed the process-wide GPIO ISR service.
+///
+/// ESP-IDF offers no accessor for the flags an installed service uses, so the
+/// only installation we can vouch for is one we made ourselves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IsrServiceState {
+    /// Not installed by this crate with `ESP_INTR_FLAG_IRAM` (never installed,
+    /// installed by this crate with flags `0`, or installed by other code).
+    Unknown,
+    /// Installed by this crate with `ESP_INTR_FLAG_IRAM`.
+    OursIram,
+}
+
+/// Whether this build puts flash-resident calls on the ISR path.
+///
+/// At `opt-level = 0` (see build.rs) the atomics and `read_volatile` are
+/// out-of-line calls.
+/// Debug assertions add `core` UB-check calls: panic paths at opt-level 1 and
+/// `s`, an out-of-line `read_volatile` at `z`.
+/// Such an ISR must never be dispatched by a GPIO ISR service installed with
+/// `ESP_INTR_FLAG_IRAM`.
+const ISR_NOT_FLASH_FREE: bool = cfg!(any(opt_level_0, debug_assertions));
+
+/// Guards [`IsrServiceState`]. Constructors run in task context, so a std
+/// `Mutex` is fine; it is never touched from the ISR.
+static ISR_SERVICE: Mutex<IsrServiceState> = Mutex::new(IsrServiceState::Unknown);
+
 /// Installs the shared ESP-IDF GPIO ISR service, if not already installed.
 ///
-/// `ESP_ERR_INVALID_STATE` is treated as success: it means another driver
-/// (or a previous `Encoder`) already installed the process-wide service.
-fn install_isr_service() -> Result<(), EncoderError> {
+/// Default mode (`iram == false`): installs with flags `0`;
+/// `ESP_ERR_INVALID_STATE` is treated as success, since another driver (or a
+/// previous `Encoder`) already installed the service. In a build whose ISR
+/// is flash-free, a default-mode encoder works on that service whatever its
+/// flags.
+/// In a build whose ISR is not flash-free ([`ISR_NOT_FLASH_FREE`]) no existing
+/// service is accepted: only a service this very call installs with flags `0`
+/// is known not to carry `ESP_INTR_FLAG_IRAM`, which would run the ISR with
+/// the cache off. `ESP_ERR_INVALID_STATE` then fails with
+/// [`EncoderError::IramIsrUnoptimisedBuild`].
+/// No record of an earlier flags-`0` install is trusted, because the
+/// application may have uninstalled that service and installed another since.
+/// If it does so after this call, the handlers registered here are gone with
+/// the old service, so the ISR is not dispatched by the new one.
+///
+/// IRAM mode (`iram == true`): installs with `ESP_INTR_FLAG_IRAM`.
+/// `ESP_ERR_INVALID_STATE` is success only if this crate made the IRAM install
+/// itself earlier; otherwise the already-installed service may have flags `0`
+/// and the call fails with [`EncoderError::IsrServiceAlreadyInstalled`]
+/// rather than silently running non-IRAM.
+/// A service uninstalled behind this crate's back (`gpio_uninstall_isr_service`) while an IRAM install is recorded is not noticed here.
+/// IDF offers no accessor for the installed flags, so the stale record cannot be told from a live one.
+/// If nothing reinstalls the service, the following `gpio_isr_handler_add` fails with an [`EncoderError::Isr`]; if `esp-idf-hal` reinstalls it with flags `0`, IRAM mode runs on a non-IRAM service without an error.
+/// The application therefore must not uninstall the service while IRAM mode is in use (see the module docs).
+fn install_isr_service(iram: bool) -> Result<(), EncoderError> {
+    if iram && ISR_NOT_FLASH_FREE {
+        // `new_with_config` rejects this before touching anything; kept here
+        // so the function is safe on its own.
+        return Err(EncoderError::IramIsrUnoptimisedBuild);
+    }
+
+    let mut state = ISR_SERVICE.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if iram && *state == IsrServiceState::OursIram {
+        // Our own IRAM install is still in place. Skipping the call avoids an
+        // error-level log line from IDF for the tolerated second install.
+        return Ok(());
+    }
+
+    let flags = if iram {
+        esp_idf_svc::sys::ESP_INTR_FLAG_IRAM as i32
+    } else {
+        0
+    };
     // SAFETY: `gpio_install_isr_service` takes an interrupt-allocation flags
     // bitmask (`0` selects the default flags). It has no pointer arguments
     // and no lifetime requirements beyond being called before
     // `gpio_isr_handler_add`, which is upheld by only calling it here, ahead
     // of `arm_gpio_isr`.
-    let ret = unsafe { esp_idf_svc::sys::gpio_install_isr_service(0) };
-    if ret != esp_idf_svc::sys::ESP_OK && ret != esp_idf_svc::sys::ESP_ERR_INVALID_STATE {
-        return Err(EncoderError::Isr {
+    let ret = unsafe { esp_idf_svc::sys::gpio_install_isr_service(flags) };
+
+    if ret == esp_idf_svc::sys::ESP_OK {
+        *state = if iram {
+            IsrServiceState::OursIram
+        } else {
+            IsrServiceState::Unknown
+        };
+        Ok(())
+    } else if ret == esp_idf_svc::sys::ESP_ERR_INVALID_STATE {
+        if iram {
+            Err(EncoderError::IsrServiceAlreadyInstalled)
+        } else if ISR_NOT_FLASH_FREE {
+            // The existing service may carry `ESP_INTR_FLAG_IRAM` (IDF cannot
+            // say, and no earlier install of ours proves it is still the same
+            // service), and this build's ISR calls flash-resident code.
+            Err(EncoderError::IramIsrUnoptimisedBuild)
+        } else {
+            Ok(())
+        }
+    } else {
+        Err(EncoderError::Isr {
             call: "gpio_install_isr_service",
             pin: -1,
             code: ret,
-        });
+        })
     }
-    Ok(())
 }
 
 /// Failure from [`arm_gpio_isr`], recording whether a handler may have been
@@ -492,6 +703,27 @@ pub enum EncoderError {
     /// `steps_per_detent` was `0`. [`tamer::rotary::QuadratureDecoder::new`]
     /// panics on this value, so it is rejected here before construction.
     InvalidConfig,
+    /// [`EncoderConfig::iram_isr`] was requested, but the process-wide GPIO ISR
+    /// service is already installed and was not installed by this crate with
+    /// `ESP_INTR_FLAG_IRAM`.
+    ///
+    /// ESP-IDF cannot report the flags of an installed service, so it may have been installed with flags `0` (for example by `esp-idf-hal`'s `PinDriver::enable_interrupt`, which installs it lazily) and an IRAM-safe encoder cannot be guaranteed.
+    /// Create the IRAM-mode [`Encoder`] before any other GPIO interrupt user.
+    IsrServiceAlreadyInstalled,
+    /// This crate is built at `opt-level = 0` or with debug assertions, and the ISR could be dispatched by a GPIO ISR service installed with `ESP_INTR_FLAG_IRAM`.
+    ///
+    /// That is the case when [`EncoderConfig::iram_isr`] is requested, and also in default mode whenever the service already exists: ESP-IDF cannot report its flags, so it may carry the IRAM flag.
+    /// An earlier flags-`0` install by this crate does not count, because the service may have been replaced since.
+    /// In such a build default mode therefore works for one [`Encoder`] per installed service: the one whose construction installs it.
+    /// At `opt-level = 0` `core` atomics and `read_volatile` are out-of-line calls into flash, and debug assertions add flash-resident UB-check calls, which an ISR serviced with the cache off must not make.
+    /// Build with `--release`, or with an `opt-level` of 1 or more and `debug-assertions = false` for this crate.
+    /// A profile override for this crate alone is enough, so the application itself can stay a debug build.
+    IramIsrUnoptimisedBuild,
+    /// No internal RAM was available for the ISR context.
+    ///
+    /// The context is allocated with `MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT`, because the ISR must reach it with the flash cache off and PSRAM is cache-mapped.
+    /// No pin, allocation or global state is left behind.
+    NoInternalMemory,
     /// Configuring a GPIO pin as an input (`PinDriver::input`) failed.
     Pin(EspError),
     /// A raw ESP-IDF ISR-management call failed.
@@ -511,7 +743,24 @@ impl fmt::Display for EncoderError {
         match self {
             Self::InvalidConfig => write!(
                 f,
-                "invalid encoder configuration: steps_per_detent must be greater than zero"
+                "invalid encoder configuration: steps_per_detent must be greater than zero \
+                 and both quadrature pins must be readable from the GPIO input register"
+            ),
+            Self::IsrServiceAlreadyInstalled => write!(
+                f,
+                "GPIO ISR service already installed (flags unknown); \
+                 IRAM-safe mode needs to install it first"
+            ),
+            Self::IramIsrUnoptimisedBuild => write!(
+                f,
+                "this build's encoder ISR is not flash-free and the GPIO ISR service \
+                 would be, or may be, installed with ESP_INTR_FLAG_IRAM: build with --release, \
+                 or opt-level 1 or more and debug-assertions = false"
+            ),
+            Self::NoInternalMemory => write!(
+                f,
+                "no internal RAM available for the ISR context \
+                 (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)"
             ),
             Self::Pin(e) => write!(f, "GPIO pin configuration failed: {e}"),
             Self::Isr { call, pin, code } => {
@@ -529,7 +778,11 @@ impl std::error::Error for EncoderError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Pin(e) => Some(e),
-            Self::InvalidConfig | Self::Isr { .. } => None,
+            Self::InvalidConfig
+            | Self::IsrServiceAlreadyInstalled
+            | Self::IramIsrUnoptimisedBuild
+            | Self::NoInternalMemory
+            | Self::Isr { .. } => None,
         }
     }
 }
@@ -558,17 +811,36 @@ pub struct EncoderConfig {
     pub long_press_ms: u64,
     /// Maximum gap in milliseconds between two clicks to detect a double click.
     pub double_click_ms: u64,
+    /// Install the GPIO ISR service with `ESP_INTR_FLAG_IRAM`, so quadrature
+    /// edges are serviced while the flash cache is off (NVS / OTA writes).
+    ///
+    /// Defaults to `false`: the encoder then works on a service installed with
+    /// any flags, but edges during a flash-cache-off window are deferred and
+    /// may coalesce.
+    ///
+    /// The flag is process-global: setting this promises that *every* GPIO
+    /// interrupt handler in the firmware is IRAM-safe. `esp-idf-hal`'s
+    /// `PinDriver` handler is not. Construction fails with
+    /// [`EncoderError::IsrServiceAlreadyInstalled`] if the service already
+    /// exists and was not installed by this crate with the flag. Needs a build
+    /// of this crate with `opt-level` 1 or more and debug assertions off;
+    /// otherwise construction fails with [`EncoderError::IramIsrUnoptimisedBuild`].
+    /// In such a build the default `false` also fails with that error when
+    /// the service already exists, whoever installed it.
+    /// See the [module docs](self).
+    pub iram_isr: bool,
 }
 
 impl Default for EncoderConfig {
     /// EC11 full-step defaults: `steps_per_detent = 4`, `debounce_ms = 50`,
-    /// `long_press_ms = 1000`, `double_click_ms = 300`.
+    /// `long_press_ms = 1000`, `double_click_ms = 300`, `iram_isr = false`.
     fn default() -> Self {
         Self {
             steps_per_detent: 4,
             debounce_ms: 50,
             long_press_ms: 1000,
             double_click_ms: 300,
+            iram_isr: false,
         }
     }
 }
@@ -592,10 +864,10 @@ pub struct Encoder<'d> {
     pin_b: PinDriver<'d, Input>,
     button: PinDriver<'d, Input>,
     button_sm: ButtonDecoder,
-    /// Heap-allocated so its address is stable across `new_with_config`
-    /// returning `Self` by value — see [`IsrContext`]. `ManuallyDrop` so
+    /// Heap-allocated (internal RAM) so its address is stable across
+    /// `new_with_config` returning `Self` by value — see [`IsrContext`]. `ManuallyDrop` so
     /// [`Drop`] can leak it when the teardown barrier fails.
-    ctx: ManuallyDrop<Box<IsrContext>>,
+    ctx: ManuallyDrop<IsrContextBox>,
 }
 
 impl<'d> Encoder<'d> {
@@ -624,7 +896,18 @@ impl<'d> Encoder<'d> {
     /// # Errors
     ///
     /// Returns [`EncoderError::InvalidConfig`] if
-    /// `config.steps_per_detent == 0`. Returns [`EncoderError::Pin`] if
+    /// `config.steps_per_detent == 0`, or if a pin number cannot be read from
+    /// the chip's GPIO input registers (a pin of 32 or more on C3 / C6).
+    /// Returns [`EncoderError::IsrServiceAlreadyInstalled`] if
+    /// `config.iram_isr` is set and the shared GPIO ISR service already exists
+    /// without a known IRAM install by this crate. Returns
+    /// [`EncoderError::IramIsrUnoptimisedBuild`] if this crate is built at
+    /// `opt-level = 0` or with debug assertions and either `config.iram_isr`
+    /// is set (checked before any pin, allocation or global state is touched)
+    /// or the GPIO ISR service already exists and was not installed by this
+    /// crate with flags `0`. Returns
+    /// [`EncoderError::NoInternalMemory`] if the ISR context cannot be
+    /// allocated in internal RAM. Returns [`EncoderError::Pin`] if
     /// configuring any of the three pins as an input fails. Returns
     /// [`EncoderError::Isr`] if installing the shared ESP-IDF GPIO ISR
     /// service, or arming the interrupt on either the A or B pin, fails; on
@@ -640,17 +923,29 @@ impl<'d> Encoder<'d> {
     /// # Operational notes
     ///
     /// - **Startup edge window.** The A/B interrupts are published atomically
-    ///   only after *both* are armed (see the `armed` tombstone); any edge that
-    ///   occurs *during* construction is deliberately ignored. If the knob is
-    ///   already turning while `new`/`new_with_config` runs, that initial motion
-    ///   is not counted. The decoder is reseeded from the live A/B level in the
-    ///   same critical section that publishes `armed`, so steady-state decoding
-    ///   stays correct — only in-construction motion is dropped.
-    /// - **Not IRAM-safe (v1).** Edges during a flash-cache-disabled window
-    ///   (an NVS or OTA write) are deferred and coalesced, so a detent may be
-    ///   dropped; the device only crashes if the GPIO ISR service was
-    ///   installed with `ESP_INTR_FLAG_IRAM` elsewhere — see the [`rotary`
-    ///   module docs](crate::rotary) for the full caveat.
+    ///   take effect only after *both* are armed: the ISR gate stays closed
+    ///   until then, and any edge that occurs *during* construction is
+    ///   deliberately ignored. If the knob is already turning while
+    ///   `new`/`new_with_config` runs, that initial motion is not counted.
+    ///   Once both pins are armed, the decoder is reseeded from the live A/B
+    ///   levels while the task still owns it, and then the gate opens with a
+    ///   `Release` store, so steady-state decoding stays correct — only
+    ///   in-construction motion is dropped.
+    /// - **IRAM mode is opt-in.** With `config.iram_isr == false` edges during
+    ///   a flash-cache-disabled window (an NVS or OTA write) are deferred and
+    ///   coalesced, so a detent may be dropped; with `true` they are serviced
+    ///   from IRAM. See the [module docs](self) for the process-global
+    ///   consequences.
+    /// - **Memory.** The ISR context is a small allocation made with
+    ///   `heap_caps_malloc(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)` in both
+    ///   modes, so it is in internal RAM even with PSRAM in the allocator.
+    /// - **Optimisation.** IRAM mode needs `opt-level` 1 or more for this
+    ///   crate and debug assertions off; at `opt-level = 0` the ISR would
+    ///   call flash-resident `core` atomics, and debug assertions add
+    ///   flash-resident UB-check calls, so the request is rejected in both
+    ///   builds. Default mode is allowed in such a build only when this
+    ///   call installs the GPIO ISR service itself: one encoder, created
+    ///   before any other GPIO interrupt user.
     pub fn new_with_config(
         pin_a: impl InputPin + OutputPin + 'd,
         pin_b: impl InputPin + OutputPin + 'd,
@@ -662,6 +957,13 @@ impl<'d> Encoder<'d> {
         QuadratureDecoder::try_new(true, true, config.steps_per_detent)
             .map_err(|_| EncoderError::InvalidConfig)?;
 
+        // Reject before touching anything. The default-mode half of this
+        // guard (an existing service of unknown flags) is in
+        // `install_isr_service`.
+        if config.iram_isr && ISR_NOT_FLASH_FREE {
+            return Err(EncoderError::IramIsrUnoptimisedBuild);
+        }
+
         let pin_a = PinDriver::input(pin_a, Pull::Up)?;
         let pin_b = PinDriver::input(pin_b, Pull::Up)?;
         let button = PinDriver::input(button, Pull::Up)?;
@@ -671,6 +973,9 @@ impl<'d> Encoder<'d> {
         // ESP-IDF FFI calls below, which expect `gpio_num_t`.
         let num_a = i32::from(pin_a.pin());
         let num_b = i32::from(pin_b.pin());
+        let (Some(reg_a), Some(reg_b)) = (PinReg::locate(num_a), PinReg::locate(num_b)) else {
+            return Err(EncoderError::InvalidConfig);
+        };
 
         // Read the initial A/B state before arming interrupts, to seed the
         // decoder from the live hardware state rather than an assumed one.
@@ -681,36 +986,43 @@ impl<'d> Encoder<'d> {
             config.steps_per_detent
         );
 
-        let ctx = Box::new(IsrContext {
-            decoder: IsrLocked::new(QuadratureDecoder::new(
+        // Internal RAM by construction, see `IsrContextBox`. Allocated before
+        // the service is installed so a failure leaves no global state behind;
+        // the pin drivers drop on the early return.
+        let ctx = IsrContextBox::new(IsrContext {
+            decoder: UnsafeCell::new(QuadratureDecoder::new(
                 initial_a,
                 initial_b,
                 config.steps_per_detent,
             )),
             position: AtomicI32::new(0),
+            edges: AtomicU32::new(0),
+            skipped: AtomicU32::new(0),
             isr_count: AtomicU32::new(0),
-            armed: AtomicBool::new(false),
+            gate: AtomicU32::new(0),
+            busy: AtomicU32::new(0),
+            reg_a,
+            reg_b,
             pin_a: num_a,
             pin_b: num_b,
-        });
+        })
+        .ok_or(EncoderError::NoInternalMemory)?;
 
-        install_isr_service()?;
+        install_isr_service(config.iram_isr)?;
 
         // From here on `ctx` is only released through `release_ctx`, which
         // waits out any in-flight ISR dispatch (or leaks) before freeing.
         let mut ctx = ManuallyDrop::new(ctx);
 
-        // The pointer registered with ESP-IDF for both pins. Taken from the
-        // `Box`'s referent (not `Box::into_raw`) — the `Box` field on
-        // `Encoder` keeps ownership and its heap allocation stable, so this
-        // pointer stays valid for as long as `ctx` (ultimately `self.ctx`)
-        // is alive.
-        let ctx_ptr = core::ptr::from_ref::<IsrContext>(&**ctx) as *mut c_void;
+        // The pointer registered with ESP-IDF for both pins. The owner keeps
+        // the heap allocation stable, so this pointer stays valid for as long
+        // as `ctx` (ultimately `self.ctx`) is alive.
+        let ctx_ptr = ctx.as_ptr().cast::<c_void>();
 
         log::info!("Configuring encoder A (GPIO {num_a})...");
         // SAFETY: `ctx_ptr` points at `ctx`, which outlives the armed
         // interrupt (`Encoder::drop` disarms both pins and waits out the
-        // lock and IPC barriers before the `Box` is freed).
+        // quiesce and IPC barriers before the context is freed).
         // `encoder_isr_trampoline` is a `'static` ISR-safe `extern "C"` fn.
         if let Err(e) = unsafe { arm_gpio_isr(num_a, encoder_isr_trampoline, ctx_ptr) } {
             // SAFETY: pin A was, at most, partially armed by the failed call
@@ -740,28 +1052,24 @@ impl<'d> Encoder<'d> {
             return Err(e.error);
         }
 
-        // Publish `armed = true` only now that BOTH pins are fully armed.
-        // The ISR's tombstone check (`if !armed { return }`) must never
-        // observe `true` before both interrupts are ready to be serviced;
-        // any edge that lands on the already-armed A pin while B is still
-        // being configured is dropped by that check, so the decoder levels
-        // seeded before arming may be stale by now.
+        // Open the gate only now that BOTH pins are fully armed.
+        // Until then the ISR returns without touching the decoder, so any edge
+        // that landed on the already-armed A pin while B was being configured
+        // was dropped and the levels seeded before arming may be stale.
+        // The task owns the decoder while the gate is closed, so reseed it
+        // from the live levels and only then open the gate.
         //
-        // Re-read the live levels and reseed the decoder in the SAME
-        // critical section that publishes `armed`, so no ISR can interleave
-        // between the reseed and the publish (the ISR's whole body is one
-        // critical section too). A fresh decoder is fine here: position and
-        // the skipped-step state are still zero, and the atomic mirror is 0.
-        ctx.decoder.lock(|decoder| {
-            // SAFETY: same rationale as `encoder_isr` — `gpio_get_level`
-            // reads an input-level register and `num_a` / `num_b` are valid
-            // GPIO numbers taken from live `PinDriver`s.
-            let a = unsafe { esp_idf_svc::sys::gpio_get_level(num_a) } != 0;
-            let b = unsafe { esp_idf_svc::sys::gpio_get_level(num_b) } != 0;
-            *decoder = QuadratureDecoder::new(a, b, config.steps_per_detent);
-            ctx.position.store(0, Ordering::Relaxed);
-            ctx.armed.store(true, Ordering::Release);
-        });
+        // SAFETY: `gate == 0` here (it is only opened below), so under the
+        // protocol on `IsrContext` the ISR does not touch `decoder` and this
+        // is the sole access. The `Release` store below publishes the reseed.
+        unsafe {
+            *ctx.decoder.get() =
+                QuadratureDecoder::new(reg_a.is_high(), reg_b.is_high(), config.steps_per_detent);
+        }
+        ctx.position.store(0, Ordering::Relaxed);
+        ctx.edges.store(0, Ordering::Relaxed);
+        ctx.skipped.store(0, Ordering::Relaxed);
+        ctx.gate.store(1, Ordering::Release);
 
         // Seed the button decoder from a live read, so a button already held
         // at construction does not register an artificial press.
@@ -803,13 +1111,34 @@ impl<'d> Encoder<'d> {
     /// Overwrites the encoder position and clears the decoder's internal
     /// accumulator.
     ///
-    /// The atomic mirror and the decoder are written in one critical section
-    /// so the ISR cannot interleave and leave a permanent offset between them.
+    /// The ISR is held off while the decoder is rewritten: the gate is closed,
+    /// an in-flight ISR invocation is waited out, the decoder and the position
+    /// mirror are written, the remembered A/B levels are reseeded from the live
+    /// pins, and the gate is reopened. [`position`](Encoder::position) returns
+    /// the new value immediately. Edges that arrive in that few-microsecond
+    /// window are not decoded (the same behaviour as the constructor's
+    /// startup window), which can at worst cost one detent.
+    ///
+    /// Do not call this from an ISR, with interrupts masked, or from a task
+    /// that is the only thing able to let an ISR on the other core finish; if
+    /// an invocation does not finish within the spin limit the call logs an
+    /// error and leaves the position unchanged.
     pub fn set_position(&mut self, position: i32) {
-        self.ctx.decoder.lock(|decoder| {
-            self.ctx.position.store(position, Ordering::Relaxed);
+        let ctx = &*self.ctx;
+        ctx.gate.store(0, Ordering::SeqCst);
+        if wait_idle(ctx) {
+            // SAFETY: the gate is closed and `busy == 0` was observed after
+            // closing it (both `SeqCst`), so the ISR is neither inside nor able
+            // to enter its decoder section; `&mut self` excludes other task
+            // callers. See the protocol on `IsrContext`.
+            let decoder = unsafe { &mut *ctx.decoder.get() };
             decoder.set_position(position);
-        });
+            decoder.resync(ctx.reg_a.is_high(), ctx.reg_b.is_high());
+            ctx.position.store(position, Ordering::Relaxed);
+        } else {
+            log::error!("Encoder::set_position: ISR still busy after the spin limit; not applied");
+        }
+        ctx.gate.store(1, Ordering::Release);
     }
 
     /// Resets the encoder position to zero.
@@ -844,7 +1173,7 @@ impl<'d> Encoder<'d> {
     /// deltas with `wrapping_sub`. See [`QuadratureDecoder::edge_count`].
     #[must_use]
     pub fn edge_count(&self) -> u32 {
-        self.ctx.decoder.lock(|d| d.edge_count())
+        self.ctx.edges.load(Ordering::Relaxed)
     }
 
     /// Number of samples that skipped a Gray-code state since construction.
@@ -855,7 +1184,7 @@ impl<'d> Encoder<'d> {
     /// with `wrapping_sub`. See [`QuadratureDecoder::skipped_count`].
     #[must_use]
     pub fn skipped_count(&self) -> u32 {
-        self.ctx.decoder.lock(|d| d.skipped_count())
+        self.ctx.skipped.load(Ordering::Relaxed)
     }
 
     /// Current level of the A pin (diagnostics).
@@ -898,13 +1227,13 @@ impl Drop for Encoder<'_> {
     /// heap-allocated [`IsrContext`] are released.
     ///
     /// The order is load-bearing and closes a use-after-free race between the
-    /// free and an ISR that may be mid-flight. (1) `gpio_intr_disable` both
-    /// pins, (2) `gpio_isr_handler_remove` both pins (best-effort; failures
-    /// are logged in [`disarm_gpio_isr`], since `Drop` cannot return
-    /// `Result`), (3) store `armed = false` and take a
-    /// `ctx.decoder.lock(|_| {})` barrier, (4) on dual-core builds, a
-    /// blocking no-op IPC call to each core, (5) only then free the
-    /// `Box<IsrContext>`.
+    /// free and an ISR that may be mid-flight. (1) Close the gate
+    /// (`gate = 0`), so a late dispatch no longer touches the decoder.
+    /// (2) `gpio_intr_disable` and `gpio_isr_handler_remove` both pins
+    /// (best-effort; failures are logged in [`disarm_gpio_isr`], since `Drop`
+    /// cannot return `Result`). (3) Spin, bounded, until `busy == 0`.
+    /// (4) On dual-core builds, a blocking no-op IPC call to each core.
+    /// (5) Only then free the `IsrContext` (`heap_caps_free`).
     ///
     /// Verified against ESP-IDF v6.1 and v5.3.3 (`esp_driver_gpio/src/gpio.c`,
     /// v6.1 lines): `gpio_isr_loop` (lines 531-532) loads `fn` and `args`
@@ -917,20 +1246,21 @@ impl Drop for Encoder<'_> {
     /// ESP-IDF bump (`ESP_IDF_VERSION` in `.cargo/config.toml`).
     /// Consequences:
     ///
-    /// - The lock barrier (3) proves no [`encoder_isr`] is *inside* its
-    ///   [`IsrLocked`] section. On single-core chips (C3, C6) that is enough:
-    ///   `Drop` runs in task context on the ISR core, so no dispatch can be
-    ///   half-way between loading `args` and entering `encoder_isr`.
+    /// - The busy spin (3) proves no [`encoder_isr`] is *inside* its body. On
+    ///   single-core chips (C3, C6) that is enough: `Drop` runs in task
+    ///   context on the ISR core, so no dispatch can be half-way between
+    ///   loading `args` and the trampoline's first store.
     /// - On dual-core chips (ESP32, S3) a dispatch on the other core may have
-    ///   loaded `args` but not yet entered the critical section, which barrier
-    ///   (3) cannot see. The IPC barrier (4) closes this: a core's IPC task
-    ///   only runs after any ISR in flight on it has returned.
+    ///   loaded `args` but not yet stored `busy`, which (3) cannot see. The
+    ///   IPC barrier (4) closes this: a core's IPC task only runs after any
+    ///   ISR in flight on it has returned.
     /// - A dispatch that loses the race the other way is called with a NULL
     ///   `args`, which [`encoder_isr_trampoline`] ignores.
     ///
     /// If either pin fails to disarm (the handler may still hold the context
-    /// pointer) or the IPC barrier fails, the `IsrContext` is deliberately
-    /// leaked rather than freed, and an error is logged.
+    /// pointer), the ISR stays busy past the spin limit, or the IPC barrier
+    /// fails, the `IsrContext` is deliberately leaked rather than freed, and
+    /// an error is logged.
     ///
     /// `Drop` must run in task context with the FreeRTOS scheduler running. It
     /// must not run inside a critical section, with interrupts masked on
@@ -938,14 +1268,16 @@ impl Drop for Encoder<'_> {
     /// during a panic unwind on the IPC task: `esp_ipc_call_blocking` would
     /// block indefinitely.
     fn drop(&mut self) {
+        self.ctx.gate.store(0, Ordering::SeqCst);
+
         // SAFETY: `pin_a` / `pin_b` were successfully armed together in
         // `new_with_config` — a construction failure tears itself down and
         // never produces an `Encoder` — so both are valid, previously-armed
         // GPIO numbers.
         let disarmed = unsafe { disarm_gpio_isr(self.ctx.pin_a) & disarm_gpio_isr(self.ctx.pin_b) };
 
-        // Tombstone, lock barrier, IPC barrier, then free (or
-        // leak on disarm/barrier failure) — see the doc comment above.
+        // Quiesce, IPC barrier, then free (or leak on disarm/barrier
+        // failure) — see the doc comment above.
         release_ctx(&mut self.ctx, disarmed, true);
     }
 }

@@ -133,14 +133,16 @@ tiers use the technical `rustyfarian-<hal>-<repo>` convention.
 > with interrupt-driven rotary encoder (ISR-sampled), and `rustyfarian-esp-hal-peripherals` with
 > async rotary encoder (edge-future-driven) plus an ISR-decoded `InterruptEncoder` for blocking work. See [ROADMAP.md](./docs/ROADMAP.md).
 
-> **⚠️ The ESP-IDF interrupt-driven rotary encoder is not IRAM-safe in v1.**
-> Edges during a flash-cache-disabled window (NVS/OTA write) are deferred and
-> coalesced, so a detent may be dropped mid-write. It crashes only if another
-> part of the application installs the GPIO ISR service with
-> `ESP_INTR_FLAG_IRAM` — do not enable that flag alongside this encoder. This
-> affects only `rustyfarian_esp_idf_peripherals::rotary::Encoder`, not the pure
-> `tamer` core or the rest of the workspace. Roadmapped opt-in fix:
-> [IRAM-safe ISR v1](./docs/features/iram-safe-isr-v1.md).
+> **⚠️ IRAM-safe ISR: implemented, not yet validated on hardware.**
+> In the default mode, the ESP-IDF interrupt-driven rotary encoder defers and coalesces edges during a flash-cache-disabled window (NVS/OTA write), so a detent may glitch rather than register.
+> The opt-in `iram_isr` flag of `rustyfarian_esp_idf_peripherals::rotary::EncoderConfig` installs the GPIO ISR service with `ESP_INTR_FLAG_IRAM`, so edges are serviced while the flash cache is off.
+> On the ESP32-C3 the ISR relies on `CONFIG_LIBC_MISC_IN_IRAM=y` (the ESP-IDF default) for the IRAM-resident atomics libcalls; do not disable it.
+> IRAM mode needs this crate built with `opt-level` 1 or more, and with debug assertions off, in practice `--release`.
+> Otherwise construction returns `EncoderError::IramIsrUnoptimisedBuild`, because the ISR would call flash-resident code.
+> In such a build a default-mode encoder returns the same error whenever the GPIO ISR service already exists, because that service may carry the IRAM flag: one encoder, created before any other GPIO interrupt user.
+> A profile override for this crate alone (`opt-level = 1`, `debug-assertions = false`) lifts that limit.
+> With `iram_isr` set, every GPIO interrupt handler in the firmware must be IRAM-safe; esp-idf-hal `PinDriver` interrupts are not.
+> Bench validation under NVS and OTA writes is pending; see [IRAM-safe ISR v1](./docs/features/iram-safe-isr-v1.md).
 
 ## Development
 

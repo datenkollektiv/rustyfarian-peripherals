@@ -19,4 +19,6 @@ just bench c3-rotary rotary --unattended --port <port>
 just bench c3-rotary rotary --attended --no-build --port <port>
 ```
 
-Checks: `rotary`.
+Checks: `rotary`, `rotary-nvs` (open).
+
+- `rotary-nvs` drives GPIO 0 / 1 from the firmware with an LEDC stimulus, in open drain, and takes about 11 minutes; keep hands off the knob.

@@ -29,7 +29,7 @@ timeline
               : HX711 hardware validation — lift `hx711` out of experimental (feature-doc)
               : IR hardware validation — `c3/ir-rx`, then the RMT carrier with a logic analyser, then close-out (feature-doc)
 
-    Mid term  : IRAM-safe encoder ISR — run from SRAM for OTA / flash-cache-off safety
+    Mid term  : IRAM-safe encoder ISR — implemented as opt-in; bench validation under NVS / OTA writes pending (feature-doc)
 
     Long term : Display UI logic — touch hit-testing + framebuffer dirty-rect diffing (reuse embedded-graphics; ADR-008)
               : Touch adoption — knob (CST816S) re-validation + CYD (XPT2046) validation of the touch tracker on hardware (downstream)
@@ -82,8 +82,9 @@ See [Feature: IR codec v1](features/ir-codec-v1.md).
 ## Mid term — IRAM-safe interrupt handler
 
 **Goal:** run the encoder ISR from SRAM so edges survive flash-cache-off windows (NVS / OTA writes).
-Today edges during a flash write are deferred and coalesced (a dropped detent, not a crash); it crashes only if the app installs the GPIO ISR service with `ESP_INTR_FLAG_IRAM` elsewhere.
-Design settled 2026-10-24 (opt-in, arithmetic decode, direct register read, no `critical_section` in the ISR); promote to Near term when the knob adopts OTA or the clock / beekeeper adopt the encoder.
+The ESP-IDF `rotary::Encoder` now runs its ISR from IRAM in both modes, and `EncoderConfig::iram_isr` opts into the IRAM-flagged GPIO service; code is landed, not yet validated on hardware.
+Still open: the bench gates `s3/rotary-nvs` and `c3-rotary/rotary-nvs`, the OTA bench pair (not written; it needs an OTA partition table for the example), and the removal of the README caveat with the patch release.
+Promote to Near term when the knob adopts OTA or the clock / beekeeper adopt the encoder.
 See [Feature: IRAM-Safe ISR v1](features/iram-safe-isr-v1.md).
 
 ## Long term — Display UI logic

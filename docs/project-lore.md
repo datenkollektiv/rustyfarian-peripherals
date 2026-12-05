@@ -50,6 +50,13 @@ Symptom: `just check-hal` (then `cargo +nightly … -Zbuild-std=core,alloc`) fai
 Cause: Cargo compares only the numeric version, so a nightly older than a stabilisation date passes the MSRV gate and then rejects the code (the sibling `rustyfarian-ws2812` hit the same class on its AVR nightly). The RISC-V bare-metal targets have prebuilt `core` on stable, so `-Zbuild-std` — the only reason for nightly — was never needed there.
 Fix: RISC-V bare-metal recipes (`check-hal`, `scripts/build-example.sh`) build on stable with the rustup target (as the sibling does); only Xtensa keeps `+esp -Zbuild-std=core,alloc`. Applied 2026-09-25 during the esp-hal 1.2.2 bump.
 
+**An exact `esp-hal` pin does not hold its companions: a fresh resolve takes the newest `esp-rom-sys 0.1.x`, even one from the next esp-hal train with a higher MSRV.**
+Symptom: CI fails before compiling with `rustc 1.97.0-nightly is not supported by ... esp-rom-sys@0.1.6 requires rustc 1.100.0` (and `esp-metadata-generated@0.7.0`), on a commit that touched no dependency; local builds pass.
+Cause: `esp-hal 1.2.3` asks for `esp-rom-sys ~0.1`, the root `Cargo.lock` is git-ignored, and 0.1.6 shipped with esp-hal 1.3 on 2026-12-08.
+Fix: hold the companion with a direct exact dependency (`esp-rom-sys = "=0.1.5"` in the hal tier) until the wave moves esp-hal.
+`just update` reproduces CI's resolve locally.
+`resolver.incompatible-rust-versions = "fallback"` is no fix: it resolves for the workspace floor (1.88) and downgrades to `esp-rom-sys 0.1.4`.
+
 **A full build RAM disk makes `just check-idf` fail with a misleading `esp-idf-sys` build-script error, not an out-of-space message.**
 Symptom: `failed to run custom build command for esp-idf-sys` with `cargo metadata exited with an error: could not find Cargo.toml in /Volumes/RustBuilds/targets/idf`, while the real `No space left on device (os error 28)` sits further up the log; `just build-example` may still pass because an incremental relink needs almost no space.
 Cause: the 12 GiB `/Volumes/RustBuilds` is shared across all rustyfarian repos, and sibling target trees (`rustyfarian-network`, `rustyfarian-power`) fill it; `df -h /Volumes/RustBuilds` shows 100 %.
@@ -132,9 +139,40 @@ Fix: for edge-dense inputs, call `gpio_isr_handler_add` directly (via `esp_idf_s
 **On ESP-IDF, `critical_section::with` is a FreeRTOS recursive mutex and must never be taken from an ISR; use `esp_idf_hal::interrupt::IsrCriticalSection` there.**
 Symptom: `LoadProhibited` (EXCVADDR `0x4`) on the GPIO ISR core in `xTaskRemoveFromEventList` ← `xQueueGiveMutexRecursive` ← `EspCriticalSection::release` ← `encoder_isr`, after a few hundred cross-core `Encoder` construct/drop cycles with the knob turning (ESP32-S3, 2026-10-28).
 Cause: `esp-idf-svc`'s `critical-section` feature forwards to `esp-idf-hal`'s `EspCriticalSection` (`src/task.rs:470-500`, `:780-800` in 0.47.0): `xQueueTakeMutexRecursive(.., portMAX_DELAY)` / `xQueueGiveMutexRecursive`. In an ISR the "current task" is whichever task was interrupted, so the ISR can block, wake a waiter from ISR context (the crash, when task code on the other core waits on the section), or recursively re-enter a section the interrupted task holds (a `RefCell` double borrow, even on single-core chips). The 2026-07 entry here that called this backend "ISR-safe, disables interrupts" confused it with `IsrCriticalSection` in `src/interrupt.rs`.
-Fix: guard ISR-shared state with `IsrCriticalSection` (`xPortEnterCriticalTimeout` on a `portMUX_TYPE` on ESP32/S3, `vPortEnterCritical` on C3/C6 — interrupt mask plus spinlock, valid in ISR and task context), as `rotary::IsrLocked` does. The esp-hal tier's provider (`esp_sync::RawMutex`, interrupt mask + core-owned spinlock) *is* ISR-safe. Repeat this source check on every `esp-idf-hal` bump (see `maintenance-plan.md`).
+Fix: guard ISR-shared state with `IsrCriticalSection` (`xPortEnterCriticalTimeout` on a `portMUX_TYPE` on ESP32/S3, `vPortEnterCritical` on C3/C6 — interrupt mask plus spinlock, valid in ISR and task context), as `hx711::MaskedSection` does; the rotary ISR dropped its lock for a single-owner decoder on 2026-12-05 (ADR-006 amendment). The esp-hal tier's provider (`esp_sync::RawMutex`, interrupt mask + core-owned spinlock) *is* ISR-safe. Repeat this source check on every `esp-idf-hal` bump (see `maintenance-plan.md`).
 The FreeRTOS port side was re-verified unchanged against ESP-IDF v6.1 on 2026-11-12 (Xtensa `port.c:482/509`, RISC-V `port.c:526/553/602/616`).
 `IsrCriticalSection` `enter` / `exit` were re-read at esp-idf-hal 0.48.0 on 2026-12-04: the bodies are unchanged for ESP32, S3, C3 and C6, and only the `cfg` lists gained newer chips; the `task.rs` line numbers above are those of 0.47.0.
+
+## ESP-IDF — keeping an ISR out of flash
+
+**On the ESP32-C3, 32-bit atomic `load` / `store` in an ISR are libcalls (`__atomic_load_4`, `__atomic_store_4`), and they sit in IRAM only while `CONFIG_LIBC_MISC_IN_IRAM=y`.**
+`riscv32imc` has no A extension, so even plain atomics leave the ISR's own section; the S3 inlines them.
+The option defaults to `y` in ESP-IDF v6.1 (`components/esp_libc/Kconfig`) and its prompt shows only with `SPI_FLASH_AUTO_SUSPEND`.
+`just check-isr-placement` follows direct references only, so it proves the callee's address in this repo's build, not in a downstream sdkconfig.
+
+**An `.iram1` ISR written in Rust is flash-free only at `opt-level` 1 or more with debug assertions off.**
+At `opt-level = 0` `core` atomics and `read_volatile` are out-of-line flash calls; `#[inline(always)]` on the `tamer` callees is what keeps those in the ISR's section at all.
+Debug assertions add `core` UB-check calls even when optimised: flash panic paths at `opt-level` 1 and `s`, an out-of-line `read_volatile` at `z` (C3, placement check, 2026-12-05); overflow checks alone are harmless.
+`Encoder::new_with_config` rejects `iram_isr` in both builds with `EncoderError::IramIsrUnoptimisedBuild`, so the esp-idf template's dev profile (`opt-level = "z"`) needs `debug-assertions = false` or `--release`.
+In such a build a default-mode encoder also returns that error on every service its own construction did not install (so one encoder per boot; a per-package profile override lifts it): IDF cannot report the flags, and a foreign `ESP_INTR_FLAG_IRAM` service would dispatch the same ISR with the cache off.
+Before the change the placement check found `QUAD_TABLE` (DROM), `gpio_get_level` and `panic_bounds_check` (IROM) on the encoder ISR path.
+Fix: run `just check-isr-placement <example>` after any change to the ISR or its `tamer` callees.
+
+**ESP-IDF cannot tell you which flags the GPIO ISR service was installed with.**
+`gpio_install_isr_service` returns `ESP_ERR_INVALID_STATE` for every second install, and `esp-idf-hal` 0.48 installs lazily with flags `0` on `PinDriver::enable_interrupt`.
+Fix: create the `iram_isr` `Encoder` before any `PinDriver` interrupt and never call `gpio_uninstall_isr_service` while it is in use; a later flags-`0` reinstall is undetectable.
+All three are source- and disassembly-verified (2026-12-05); the `rotary-nvs` bench checks passed on a C3 and an S3 on the remote bench the same day.
+
+**`std::thread::sleep` below one FreeRTOS tick is a busy-wait on ESP-IDF.**
+`usleep` of less than a tick (10 ms at 100 Hz) spins in `esp_rom_delay_us`, so a thread above the main task's priority that sleeps 5 ms never yields: the main task stops and the task watchdog names that thread.
+Fix: sleep whole ticks (`FreeRtos::delay_ms`) in any loop that must let lower priorities run.
+
+**`gpio_set_direction` with an output mode detaches a peripheral's output signal from the pad.**
+Its `gpio_output_enable` reconnects the pad to `SIG_GPIO_OUT_IDX`, so an LEDC (or other matrix) signal routed there stops arriving, without an error.
+Fix: to add input or open drain to a pad a peripheral drives, call `gpio_input_enable` and `gpio_od_enable`.
+
+**A flash-window check needs a stimulus faster than the erase is long.**
+At 100 edges/s a default-mode encoder on the C3 lost nothing during NVS sector erases (stall 26 to 28 ms), so the negative control could not fail; at 400 edges/s it loses 6 to 8 edges per erase.
 
 ## esp-hal — `Delay` is quantised to whole microseconds
 
