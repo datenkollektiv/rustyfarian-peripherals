@@ -45,6 +45,8 @@
 //! ```
 
 use crate::button::ButtonEvent;
+#[cfg(not(target_arch = "avr"))]
+use core::sync::atomic::{fence, AtomicI32, AtomicU32, Ordering};
 
 /// The direction of a confirmed encoder detent step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -185,30 +187,16 @@ impl RotaryEncoder for NoopRotaryEncoder {
     }
 }
 
-/// Quadrature transition lookup table.
+/// Signed half-step for one `(prev, next)` state pair, where `state = A << 1 | B`.
 ///
-/// Index: `(prev_state << 2) | curr_state` where `state = (A as u8) << 1 | B as u8`.
-///
-/// Values: `+1` = one CW half-step, `-1` = one CCW half-step, `0` = no change
-/// (same state) or invalid transition (2-bit jump, treated as bounce/glitch).
-static QUAD_TABLE: [i8; 16] = [
-    0,  // 00→00: no change
-    -1, // 00→01: CCW
-    1,  // 00→10: CW
-    0,  // 00→11: invalid (2-bit jump)
-    1,  // 01→00: CW
-    0,  // 01→01: no change
-    0,  // 01→10: invalid (2-bit jump)
-    -1, // 01→11: CCW
-    -1, // 10→00: CCW
-    0,  // 10→01: invalid (2-bit jump)
-    0,  // 10→10: no change
-    1,  // 10→11: CW
-    0,  // 11→00: invalid (2-bit jump)
-    1,  // 11→01: CW
-    -1, // 11→10: CCW
-    0,  // 11→11: no change
-];
+/// `+1` is one CW half-step, `-1` one CCW half-step, `0` is no change or an invalid 2-bit jump.
+/// Pure arithmetic: no table, no indexing, no branch, no call, so it is safe to place in RAM-resident code.
+#[inline(always)]
+const fn quad_step(prev: u8, next: u8) -> i32 {
+    let x = (prev ^ (next >> 1)) & 1; // B_prev ^ A_next
+    let y = ((prev >> 1) ^ next) & 1; // A_prev ^ B_next
+    (x as i32).wrapping_sub(y as i32)
+}
 
 /// Error returned by [`QuadratureDecoder::try_new`] when `steps_per_detent`
 /// is `0`.
@@ -329,21 +317,23 @@ impl QuadratureDecoder {
     /// A sample equal to the previous one changes nothing, so callers may
     /// feed every sample without de-duplicating; samples that differ are
     /// counted in [`edge_count`](QuadratureDecoder::edge_count).
+    ///
+    /// The body is placement-safe: it uses no table, indexing, checked arithmetic, division or out-of-line call, so a tier may run it from RAM-resident code (for example an interrupt handler that must survive a flash-cache-disabled window).
+    #[inline(always)]
     pub fn update(&mut self, a: bool, b: bool) -> Option<EncoderDirection> {
+        let prev = self.last_state;
         let state = (a as u8) << 1 | b as u8;
-        self.edges = self.edges.wrapping_add(u32::from(self.last_state != state));
-        self.skipped = self
-            .skipped
-            .wrapping_add(u32::from((self.last_state ^ state) == 0b11));
-        let step = QUAD_TABLE[(self.last_state << 2 | state) as usize];
+        self.edges = self.edges.wrapping_add((prev != state) as u32);
+        self.skipped = self.skipped.wrapping_add(((prev ^ state) == 0b11) as u32);
+        let step = quad_step(prev, state);
         self.last_state = state;
-        self.accumulator += i32::from(step);
-
-        if self.accumulator >= self.steps_per_detent {
+        self.accumulator = self.accumulator.wrapping_add(step);
+        let detent = self.steps_per_detent;
+        if self.accumulator >= detent {
             self.position = self.position.wrapping_add(1);
             self.accumulator = 0;
             Some(EncoderDirection::Clockwise)
-        } else if self.accumulator <= -self.steps_per_detent {
+        } else if self.accumulator <= detent.wrapping_neg() {
             self.position = self.position.wrapping_sub(1);
             self.accumulator = 0;
             Some(EncoderDirection::CounterClockwise)
@@ -357,6 +347,7 @@ impl QuadratureDecoder {
     /// The position wraps on `i32` overflow (`i32::MAX` + 1 CW detent is `i32::MIN`, and vice versa) and never panics.
     /// Use `wrapping_sub` to compute deltas across the boundary.
     #[must_use]
+    #[inline(always)]
     pub fn position(&self) -> i32 {
         self.position
     }
@@ -392,6 +383,7 @@ impl QuadratureDecoder {
     /// assert_eq!(dec.skipped_count().wrapping_sub(before), 1);
     /// ```
     #[must_use]
+    #[inline(always)]
     pub fn skipped_count(&self) -> u32 {
         self.skipped
     }
@@ -422,6 +414,7 @@ impl QuadratureDecoder {
     /// assert_eq!(dec.edge_count(), 1);
     /// ```
     #[must_use]
+    #[inline(always)]
     pub fn edge_count(&self) -> u32 {
         self.edges
     }
@@ -430,18 +423,175 @@ impl QuadratureDecoder {
     ///
     /// The [`skipped_count`](QuadratureDecoder::skipped_count) and
     /// [`edge_count`](QuadratureDecoder::edge_count) are preserved.
+    #[inline(always)]
     pub fn set_position(&mut self, position: i32) {
         self.position = position;
         self.accumulator = 0;
+    }
+
+    /// Re-seeds the remembered A/B levels without touching position, accumulator or counters.
+    ///
+    /// Use it after samples were deliberately not fed (for example while a tier held its sampling gate closed), so the next [`update`](QuadratureDecoder::update) does not see the gap as an edge or a skipped state.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use tamer::rotary::QuadratureDecoder;
+    ///
+    /// let mut dec = QuadratureDecoder::new(true, true, 4);
+    /// dec.resync(false, false);
+    /// dec.update(false, false);
+    /// assert_eq!(dec.edge_count(), 0);
+    /// assert_eq!(dec.skipped_count(), 0);
+    /// ```
+    #[inline(always)]
+    pub fn resync(&mut self, a: bool, b: bool) {
+        self.last_state = (a as u8) << 1 | b as u8;
     }
 
     /// Resets the position to zero and clears the accumulator.
     ///
     /// The [`skipped_count`](QuadratureDecoder::skipped_count) and
     /// [`edge_count`](QuadratureDecoder::edge_count) are preserved.
+    #[inline(always)]
     pub fn reset(&mut self) {
         self.position = 0;
         self.accumulator = 0;
+    }
+}
+
+/// Single-producer, single-consumer "latest request" cell for an `i32`.
+///
+/// It carries a `set_position` request from a task (the producer) to an interrupt handler (the consumer) that exclusively owns a [`QuadratureDecoder`].
+/// The consumer applies the request at its next tick, so the decoder never has two writers.
+///
+/// Only atomic `load`, `store` and `fence` are used, never read-modify-write, so the type works on targets without hardware atomics (`riscv32imc`) and runs without any library call.
+/// No 64-bit atomics are used.
+/// Not available on AVR, which has no 32-bit atomics.
+///
+/// # Protocol
+///
+/// - [`post`](SeqMailbox::post) is for one producer only.
+///   A second producer can lose a request but cannot cause undefined behaviour.
+///   Posting twice before the consumer ticks keeps the last value.
+/// - [`consume`](SeqMailbox::consume) is for one consumer only and never loops.
+///   If it overlaps a `post` it returns `false` and the request is applied at the next tick.
+/// - [`pending`](SeqMailbox::pending) is the producer-side read-your-write probe.
+///
+/// # Ordering
+///
+/// `post` publishes with Release; `consume` and `pending` read with Acquire, so a reader that sees a request sees its value.
+/// `consume` acknowledges with Release, so a producer that sees the acknowledgement also sees every store the consumer made before `consume` returned.
+///
+/// # Example
+///
+/// ```
+/// use tamer::rotary::{QuadratureDecoder, SeqMailbox};
+///
+/// let mailbox = SeqMailbox::new();
+/// let mut dec = QuadratureDecoder::new(true, true, 4);
+///
+/// mailbox.post(10);
+/// assert_eq!(mailbox.pending(), Some(10));
+///
+/// // The consumer's tick:
+/// assert!(mailbox.consume(|v| dec.set_position(v)));
+/// assert_eq!(dec.position(), 10);
+/// assert_eq!(mailbox.pending(), None);
+/// assert!(!mailbox.consume(|_| unreachable!()));
+/// ```
+#[cfg(not(target_arch = "avr"))]
+pub struct SeqMailbox {
+    /// Written only by the producer: even = stable, odd = write in progress.
+    req: AtomicU32,
+    /// Written only by the producer.
+    value: AtomicI32,
+    /// Written only by the consumer: the even `req` last consumed.
+    ack: AtomicU32,
+}
+
+#[cfg(not(target_arch = "avr"))]
+impl SeqMailbox {
+    /// Creates an empty mailbox with no pending request.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            req: AtomicU32::new(0),
+            value: AtomicI32::new(0),
+            ack: AtomicU32::new(0),
+        }
+    }
+
+    /// Posts `value` as the latest request, replacing any unconsumed one.
+    ///
+    /// Producer only.
+    /// Never blocks and never panics.
+    #[inline(always)]
+    pub fn post(&self, value: i32) {
+        // Only this side writes `req`, so a plain load is enough.
+        let s = self.req.load(Ordering::Relaxed);
+        self.req.store(s.wrapping_add(1), Ordering::Relaxed); // odd: in progress
+        fence(Ordering::Release);
+        self.value.store(value, Ordering::Relaxed);
+        self.req.store(s.wrapping_add(2), Ordering::Release); // even: published
+    }
+
+    /// Returns the request that has been posted but not yet consumed, if any.
+    ///
+    /// Intended for the producer's own thread, where it is never torn.
+    /// It returns `None` when nothing is pending, and also when it overlaps a concurrent `post` (an inconsistent read).
+    #[must_use]
+    #[inline(always)]
+    pub fn pending(&self) -> Option<i32> {
+        let s1 = self.req.load(Ordering::Acquire);
+        if s1 & 1 == 1 || s1 == self.ack.load(Ordering::Acquire) {
+            return None;
+        }
+        let v = self.value.load(Ordering::Relaxed);
+        fence(Ordering::Acquire);
+        if self.req.load(Ordering::Relaxed) == s1 {
+            Some(v)
+        } else {
+            None
+        }
+    }
+
+    /// Applies the pending request through `apply`, if there is one and it is stable.
+    ///
+    /// Consumer only (the interrupt handler).
+    /// Returns `true` if `apply` ran.
+    /// Returns `false` when nothing is pending, or when a `post` overlapped the read; in the latter case the request stays pending for the next tick.
+    /// A request posted while `apply` runs is not acknowledged and is applied at the next tick.
+    #[inline(always)]
+    pub fn consume<F: FnOnce(i32)>(&self, apply: F) -> bool {
+        let s1 = self.req.load(Ordering::Acquire);
+        if s1 & 1 == 1 || s1 == self.ack.load(Ordering::Relaxed) {
+            return false;
+        }
+        let v = self.value.load(Ordering::Relaxed);
+        fence(Ordering::Acquire);
+        if self.req.load(Ordering::Relaxed) != s1 {
+            return false;
+        }
+        apply(v);
+        self.ack.store(s1, Ordering::Release);
+        true
+    }
+}
+
+#[cfg(not(target_arch = "avr"))]
+impl Default for SeqMailbox {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(not(target_arch = "avr"))]
+impl core::fmt::Debug for SeqMailbox {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SeqMailbox")
+            .field("pending", &self.pending())
+            .finish()
     }
 }
 
@@ -1279,5 +1429,340 @@ mod tests {
             assert_eq!(r.calls[0], Some(0));
             assert_eq!(r.n, 1);
         }
+    }
+
+    // Test-only oracle: the original lookup table the arithmetic decode replaced.
+    /// Quadrature transition lookup table.
+    ///
+    /// Index: `(prev_state << 2) | curr_state` where `state = (A as u8) << 1 | B as u8`.
+    ///
+    /// Values: `+1` = one CW half-step, `-1` = one CCW half-step, `0` = no change
+    /// (same state) or invalid transition (2-bit jump, treated as bounce/glitch).
+    static QUAD_TABLE: [i8; 16] = [
+        0,  // 00→00: no change
+        -1, // 00→01: CCW
+        1,  // 00→10: CW
+        0,  // 00→11: invalid (2-bit jump)
+        1,  // 01→00: CW
+        0,  // 01→01: no change
+        0,  // 01→10: invalid (2-bit jump)
+        -1, // 01→11: CCW
+        -1, // 10→00: CCW
+        0,  // 10→01: invalid (2-bit jump)
+        0,  // 10→10: no change
+        1,  // 10→11: CW
+        0,  // 11→00: invalid (2-bit jump)
+        1,  // 11→01: CW
+        -1, // 11→10: CCW
+        0,  // 11→11: no change
+    ];
+
+    impl SeqMailbox {
+        fn with_seq(n: u32) -> Self {
+            let m = Self::new();
+            m.req.store(n, Ordering::Relaxed);
+            m.ack.store(n, Ordering::Relaxed);
+            m
+        }
+
+        /// First half of `post`: leaves `req` odd.
+        fn post_begin(&self) {
+            let s = self.req.load(Ordering::Relaxed);
+            self.req.store(s.wrapping_add(1), Ordering::Relaxed);
+        }
+
+        /// Second half of `post`, after `post_begin`.
+        fn post_finish(&self, value: i32) {
+            let s = self.req.load(Ordering::Relaxed);
+            self.value.store(value, Ordering::Relaxed);
+            self.req.store(s.wrapping_add(1), Ordering::Release);
+        }
+    }
+
+    #[test]
+    fn quad_step_matches_table_for_all_16_pairs() {
+        for prev in 0u8..4 {
+            for next in 0u8..4 {
+                assert_eq!(
+                    quad_step(prev, next),
+                    i32::from(QUAD_TABLE[(prev << 2 | next) as usize]),
+                    "prev={prev} next={next}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn quad_step_covers_both_directions_and_invalid() {
+        let (mut cw, mut ccw, mut zero, mut invalid) = (0, 0, 0, 0);
+        for prev in 0u8..4 {
+            for next in 0u8..4 {
+                match quad_step(prev, next) {
+                    1 => cw += 1,
+                    -1 => ccw += 1,
+                    0 => {
+                        zero += 1;
+                        if (prev ^ next) == 0b11 {
+                            invalid += 1;
+                        }
+                    }
+                    other => panic!("unexpected step {other}"),
+                }
+            }
+        }
+        assert_eq!((cw, ccw, zero, invalid), (4, 4, 8, 4));
+    }
+
+    /// Table-based reference decoder: the pre-arithmetic `update` body.
+    struct RefDecoder {
+        last: u8,
+        acc: i32,
+        detent: i32,
+        position: i32,
+        skipped: u32,
+        edges: u32,
+    }
+
+    impl RefDecoder {
+        fn update(&mut self, a: bool, b: bool) -> Option<EncoderDirection> {
+            let state = (a as u8) << 1 | b as u8;
+            self.edges = self.edges.wrapping_add(u32::from(self.last != state));
+            self.skipped = self
+                .skipped
+                .wrapping_add(u32::from((self.last ^ state) == 0b11));
+            let step = QUAD_TABLE[(self.last << 2 | state) as usize];
+            self.last = state;
+            self.acc += i32::from(step);
+            if self.acc >= self.detent {
+                self.position = self.position.wrapping_add(1);
+                self.acc = 0;
+                Some(EncoderDirection::Clockwise)
+            } else if self.acc <= -self.detent {
+                self.position = self.position.wrapping_sub(1);
+                self.acc = 0;
+                Some(EncoderDirection::CounterClockwise)
+            } else {
+                None
+            }
+        }
+    }
+
+    #[test]
+    fn update_matches_table_oracle_over_sequences() {
+        for steps in [1u8, 2, 4, 255] {
+            let mut rng: u32 = 0x1234_5678 ^ u32::from(steps);
+            let mut dec = QuadratureDecoder::new(true, true, steps);
+            let mut reference = RefDecoder {
+                last: 0b11,
+                acc: 0,
+                detent: i32::from(steps),
+                position: 0,
+                skipped: 0,
+                edges: 0,
+            };
+            for _ in 0..10_000 {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                let (a, b) = (rng & 1 == 1, rng & 2 == 2);
+                assert_eq!(dec.update(a, b), reference.update(a, b));
+                assert_eq!(dec.position(), reference.position);
+                assert_eq!(dec.edge_count(), reference.edges);
+                assert_eq!(dec.skipped_count(), reference.skipped);
+            }
+        }
+    }
+
+    #[test]
+    fn update_never_overflows_accumulator_with_extreme_steps() {
+        let mut dec = QuadratureDecoder::new(true, true, 255);
+        // 400 CW half-steps: 11 -> 01 -> 00 -> 10 -> 11 repeated.
+        for _ in 0..100 {
+            for (a, b) in [(false, true), (false, false), (true, false), (true, true)] {
+                dec.update(a, b);
+            }
+        }
+        assert_eq!(dec.position(), 1);
+    }
+
+    #[test]
+    fn resync_reseeds_levels_only() {
+        let mut dec = QuadratureDecoder::new(true, true, 4);
+        dec.update(false, true);
+        dec.set_position(5);
+        dec.resync(true, true);
+        assert_eq!(
+            (dec.edge_count(), dec.skipped_count(), dec.position()),
+            (1, 0, 5)
+        );
+        dec.update(true, true);
+        assert_eq!(dec.edge_count(), 1);
+    }
+
+    #[test]
+    fn mailbox_post_then_consume_delivers_value_once() {
+        let m = SeqMailbox::new();
+        m.post(42);
+        let mut got = None;
+        assert!(m.consume(|v| got = Some(v)));
+        assert_eq!(got, Some(42));
+        assert!(!m.consume(|_| panic!("delivered twice")));
+    }
+
+    #[test]
+    fn mailbox_pending_reflects_request_until_consumed() {
+        let m = SeqMailbox::new();
+        assert_eq!(m.pending(), None);
+        m.post(7);
+        assert_eq!(m.pending(), Some(7));
+        assert!(m.consume(|_| {}));
+        assert_eq!(m.pending(), None);
+    }
+
+    #[test]
+    fn mailbox_two_posts_before_tick_last_wins() {
+        let m = SeqMailbox::new();
+        m.post(1);
+        m.post(2);
+        let mut calls = 0;
+        let mut got = 0;
+        assert!(m.consume(|v| {
+            calls += 1;
+            got = v;
+        }));
+        assert_eq!((calls, got), (1, 2));
+        assert_eq!(m.pending(), None);
+        assert!(!m.consume(|_| panic!("second delivery")));
+    }
+
+    #[test]
+    fn mailbox_post_between_read_and_ack_stays_pending() {
+        let m = SeqMailbox::new();
+        m.post(1);
+        assert!(m.consume(|_| m.post(2)));
+        assert_eq!(m.pending(), Some(2));
+        let mut got = None;
+        assert!(m.consume(|v| got = Some(v)));
+        assert_eq!(got, Some(2));
+        assert_eq!(m.pending(), None);
+    }
+
+    #[test]
+    fn mailbox_odd_sequence_is_skipped() {
+        let m = SeqMailbox::new();
+        m.post_begin();
+        assert!(!m.consume(|_| panic!("applied a torn request")));
+        assert_eq!(m.pending(), None);
+        m.post_finish(9);
+        let mut got = None;
+        assert!(m.consume(|v| got = Some(v)));
+        assert_eq!(got, Some(9));
+    }
+
+    #[test]
+    fn mailbox_sequence_wraps() {
+        let m = SeqMailbox::with_seq(u32::MAX - 1);
+        for v in [1, 2, 3, 4] {
+            m.post(v);
+            assert_eq!(m.pending(), Some(v));
+            let mut got = None;
+            assert!(m.consume(|x| got = Some(x)));
+            assert_eq!(got, Some(v));
+            assert_eq!(m.pending(), None);
+        }
+    }
+
+    #[test]
+    fn set_position_handshake_via_mocked_isr_tick() {
+        use core::cell::RefCell;
+        let dec = RefCell::new(QuadratureDecoder::new(true, true, 4));
+        let m = SeqMailbox::new();
+        let mirror = AtomicI32::new(0);
+        let tick = |a: bool, b: bool| {
+            let mut d = dec.borrow_mut();
+            m.consume(|v| {
+                d.set_position(v);
+                mirror.store(v, Ordering::Release);
+            });
+            d.update(a, b);
+            mirror.store(d.position(), Ordering::Release);
+        };
+        let observed = || {
+            m.pending()
+                .unwrap_or_else(|| mirror.load(Ordering::Acquire))
+        };
+
+        m.post(100);
+        assert_eq!(observed(), 100);
+        // Partial detent first: the post must clear it.
+        tick(false, true);
+        assert_eq!(observed(), 100);
+        assert_eq!(dec.borrow().position(), 100);
+        // After set_position the accumulator is clear: a full detent is 4 more half-steps.
+        tick(false, false);
+        tick(true, false);
+        assert_eq!(observed(), 100);
+        tick(true, true);
+        assert_eq!(observed(), 101);
+        assert_eq!(dec.borrow().position(), 101);
+    }
+
+    #[test]
+    fn reset_vs_concurrent_step() {
+        let mut dec = QuadratureDecoder::new(true, true, 4);
+        let m = SeqMailbox::new();
+        dec.set_position(5);
+        for (a, b) in [(false, true), (false, false), (true, false)] {
+            dec.update(a, b);
+        }
+        m.post(0);
+        m.consume(|v| dec.set_position(v));
+        assert_eq!(dec.update(true, true), None);
+        assert_eq!(dec.position(), 0);
+    }
+
+    #[test]
+    fn mailbox_extremes() {
+        let m = SeqMailbox::new();
+        let mut dec = QuadratureDecoder::new(true, true, 4);
+        for v in [i32::MIN, i32::MAX] {
+            m.post(v);
+            assert_eq!(m.pending(), Some(v));
+            assert!(m.consume(|x| dec.set_position(x)));
+            assert_eq!(dec.position(), v);
+        }
+        for (a, b) in [(false, true), (false, false), (true, false), (true, true)] {
+            dec.update(a, b);
+        }
+        assert_eq!(dec.position(), i32::MIN);
+    }
+
+    #[test]
+    fn mailbox_threaded_consumer_sees_only_posted_values() {
+        use core::sync::atomic::AtomicBool;
+        let m = SeqMailbox::new();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|sc| {
+            sc.spawn(|| {
+                for i in 1..=50_000i32 {
+                    m.post(i * 7);
+                }
+                done.store(true, Ordering::Release);
+            });
+            let mut last = 0;
+            loop {
+                let finished = done.load(Ordering::Acquire);
+                m.consume(|v| {
+                    assert_eq!(v % 7, 0, "torn value {v}");
+                    assert!(v >= last, "went backwards: {v} < {last}");
+                    last = v;
+                });
+                if finished {
+                    break;
+                }
+            }
+            m.consume(|v| last = v);
+            assert_eq!(last, 50_000 * 7);
+        });
     }
 }

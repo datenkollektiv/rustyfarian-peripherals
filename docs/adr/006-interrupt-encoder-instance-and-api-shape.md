@@ -195,3 +195,32 @@ Two measurement notes:
 
 Open: the single-core ESP32-C3 / C6 path (`vPortEnterCritical`) is compile-verified only.
 There, the old lock's failure mode was the same-core recursive re-entry, not the cross-core wake.
+
+## Amendment (2026-12-05) — single-owner ISR supersedes the ISR-safe lock
+
+**Decision.**
+The ESP-IDF tier's encoder ISR no longer takes any lock.
+`IsrLocked` and the per-instance `IsrCriticalSection` are removed from the ISR path, and the `esp_idf_hal::interrupt` import goes with them.
+The ISR is the single owner of the `QuadratureDecoder`, held in an `UnsafeCell` inside `IsrContext`.
+Task-side reads (`position`, `edge_count`, `skipped_count`) read atomics that the ISR publishes.
+This supersedes the "ISR-safe lock" decision above for the ISR path.
+
+**Handshake.**
+`set_position` and `reset` close a `gate` atomic, spin on a `busy` atomic until the ISR is not in flight, write the decoder and the position mirror, reseed the remembered levels with `tamer::rotary::QuadratureDecoder::resync`, and reopen the gate.
+The ISR stores `busy` with `SeqCst` before it checks `gate`, so the two sides cannot both proceed.
+Edges that arrive while the gate is closed are dropped.
+The request atomic from the feature design (`docs/features/iram-safe-isr-v1.md`) was not used: it left `position()` stale after `set_position` and was never applied without an edge.
+
+**Teardown.**
+`Drop` closes the gate, disarms both pins, spins on `busy` with a bound, runs the existing IPC barrier on dual-core chips, and then frees the context.
+Any failure leaks the context, as before.
+The IPC barrier stays mandatory on dual-core chips: the spin on `busy` cannot see an ISR that has been dispatched but has not yet stored `busy`, while the IPC task on that core runs only after such an ISR has returned.
+On single-core chips the spin and the disarm are sufficient, as before.
+
+**Placement.**
+The ISR trampoline is `rustyfarian_rotary_isr`, placed in `.iram1.rustyfarian_rotary_isr`, so it lives in IRAM in both modes.
+The IRAM service flag is opt-in (`EncoderConfig::iram_isr`), and the rule that every GPIO handler in the firmware must be IRAM-safe is recorded in the feature doc, not in this ADR.
+
+**Status.**
+Implemented and disassembled on C3 and S3; not yet device-validated.
+The `busy` handshake and the placement are re-verified on every ESP-IDF or esp-idf-hal bump, as the teardown argument already requires.

@@ -26,6 +26,7 @@ Release process for the `rustyfarian-peripherals` workspace.
 - [ ] `tamer` feature matrix passes: `just test-all-features` and `just clippy-all-features`
 - [ ] Device tiers compile: `just check-hal` and `just check-idf`
 - [ ] Every example links on its chip: `just build-all-examples` (`cargo check` misses an SDK function ESP-IDF declares but does not build)
+- [ ] ISR placement check passes for each IRAM-mode example: `just check-isr-placement <example>` (passes for `idf_s3_rotary_nvs` and `idf_c3_rotary_nvs`; C6 and ESP32 not run)
 - [ ] Wave check clean: `RUSTYFARIAN_CI=<rustyfarian-ci checkout> rustyfarian-cli wave check` (becomes `just wave --release` once rustyfarian-cli v0.2.0 is tagged)
 - [ ] `cargo deny` clean: `just deny`
 - [ ] `cargo audit` clean: `just audit`
@@ -64,6 +65,10 @@ A gate passes when `--unattended` and `--attended` both pass on one commit; a ch
 | `c3/hx711` | open | | | C3 SuperMini |
 | `c3/ir-rx` | open: NEC source is `hal_c6_ir_tx` | | | |
 | `c3-rotary/rotary` | open | | | |
+| `s3/rotary-nvs` | open: IRAM-safe ISR under NVS writes | | | CrowPanel S3 |
+| `s3/rotary-ota` | not written: needs an OTA partition table for the example | | | CrowPanel S3 |
+| `c3-rotary/rotary-nvs` | open: IRAM-safe ISR under NVS writes | | | C3 bench rig |
+| `c3-rotary/rotary-ota` | not written: needs an OTA partition table for the example | | | C3 bench rig |
 | `c3/rig` | open | | | |
 | `c6/b3f` | open | | | |
 | `c6/rotary` | open | | | |

@@ -16,6 +16,13 @@
 // single-core build fails to compile rather than misbehaving: the dual-core
 // branch calls `esp_ipc_call_blocking`, which unicore bindings do not contain.
 // See rustyfarian-esp-idf-power/build.rs.
+//
+// `cfg(opt_level_0)` is emitted when cargo builds this crate at `opt-level = 0`
+// (cargo's `OPT_LEVEL` env var for the crate being built). At that level `core`
+// atomics and `read_volatile` are out-of-line calls into flash, which the
+// IRAM-safe rotary ISR must not make; `rotary` rejects `iram_isr` on it.
+// Optimised levels (1, 2, 3, s, z) inline them; debug assertions are a second,
+// separate cause, which `rotary` checks with `cfg!(debug_assertions)`.
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(esp32)");
@@ -26,6 +33,12 @@ fn main() {
     // Emitted by esp-idf-sys for single-core FreeRTOS builds (C3, C6); gates
     // the dual-core-only IPC teardown barrier in `rotary`.
     println!("cargo:rustc-check-cfg=cfg(esp_idf_freertos_unicore)");
+    // Emitted below when this crate is built at `opt-level = 0`; see above.
+    println!("cargo:rustc-check-cfg=cfg(opt_level_0)");
+    println!("cargo:rerun-if-env-changed=OPT_LEVEL");
+    if std::env::var("OPT_LEVEL").as_deref() == Ok("0") {
+        println!("cargo:rustc-cfg=opt_level_0");
+    }
 
     let target = std::env::var("TARGET").unwrap_or_default();
     match target.as_str() {

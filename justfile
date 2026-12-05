@@ -615,6 +615,13 @@ monitor:
 capture seconds logfile port="":
     scripts/capture.sh "{{ seconds }}" "{{ logfile }}" "{{ port }}"
 
+# build an idf_/hal_ example and assert its encoder ISR is IRAM-resident and calls no flash code; `symbol` overrides the checked symbol (a flash-resident one is the negative control); `elf` checks an already-built ELF instead of building
+[doc('check an example ISR is IRAM-resident with no flash references: just check-isr-placement idf_s3_rotary [symbol] [elf]')]
+[group('device')]
+check-isr-placement example symbol="rustyfarian_rotary_isr" elf="":
+    scripts/ramdisk-guard.sh "{{ ramdisk }}" "{{ ramdisk_mounted }}" "{{ example }}"
+    scripts/check-isr-placement.sh --symbol "{{ symbol }}" --elf "{{ elf }}" "{{ example }}" "{{ hal_dir }}" "{{ idf_dir }}"
+
 # guided hardware check: `just bench s3 b3f`, `just bench hal_s3_b3f`, `just bench s3` (see bench/README.md)
 [group('device')]
 bench target *args:

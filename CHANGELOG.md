@@ -9,6 +9,28 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 
 ## [Unreleased]
 
+### Added
+- `rustyfarian-esp-idf-peripherals`: `rotary::EncoderConfig::iram_isr` (default `false`) installs the GPIO ISR service with `ESP_INTR_FLAG_IRAM`, so quadrature edges are serviced while the flash cache is off; the flag is process-global, so every GPIO handler in the firmware must be IRAM-safe.
+- `rustyfarian-esp-idf-peripherals`: `rotary::EncoderError::IsrServiceAlreadyInstalled`, returned when `iram_isr` is set and the GPIO ISR service already exists without an IRAM install by this crate.
+- `rustyfarian-esp-idf-peripherals`: `rotary::EncoderError::IramIsrUnoptimisedBuild`, returned when the crate is built at `opt-level = 0` or with debug assertions (the ISR would call flash-resident atomics or UB checks) and either `iram_isr` is set, or the GPIO ISR service already exists (it may carry the IRAM flag).
+- `rustyfarian-esp-idf-peripherals`: `rotary::EncoderError::NoInternalMemory`, returned when the ISR context cannot be allocated in internal RAM.
+- `tamer::rotary::QuadratureDecoder::resync` reseeds the remembered A/B levels without touching the position or the counters.
+- `tamer::rotary::SeqMailbox`, a single-producer, single-consumer latest-request cell for values consumed from an ISR.
+
+### Changed
+- `rustyfarian-esp-idf-peripherals`: in a build at `opt-level = 0` or with debug assertions, `rotary::Encoder::new` fails with `EncoderError::IramIsrUnoptimisedBuild` when the GPIO ISR service already exists, so such a build supports one encoder, created before any other GPIO interrupt user; build this crate with `opt-level` 1 or more and `debug-assertions = false` (a per-package profile override is enough) or with `--release` to lift the limit.
+- `rustyfarian-esp-idf-peripherals`: the ISR context is allocated with `heap_caps_malloc(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)` in both modes, so it cannot land in PSRAM; an allocation failure returns `EncoderError::NoInternalMemory`.
+- `rustyfarian-esp-idf-peripherals`: the encoder ISR is placed in IRAM (`.iram1.rustyfarian_rotary_isr`) in both modes, so a default-mode encoder is expected to also survive a service installed with the IRAM flag (release builds only; not validated on hardware).
+- `rustyfarian-esp-idf-peripherals`: `Encoder::set_position` and `reset` close the ISR gate while they run, so an edge in that window is dropped; the former critical-section lock deferred it instead, so a default-mode caller can now lose a detent there.
+- `rustyfarian-esp-idf-peripherals`: a pin number the GPIO input registers cannot represent (32 or more on the C3 and C6) now returns `EncoderError::InvalidConfig` in every mode.
+- `rustyfarian-esp-idf-peripherals`: the ISR is the single owner of the decoder and reads the pins from the GPIO input registers; `position()`, `edge_count()` and `skipped_count()` read atomics without a lock, and `set_position` and `reset` briefly close an ISR gate.
+- `rustyfarian-esp-idf-peripherals`: `Drop` quiesces the ISR with a bounded wait on a busy flag and the existing IPC barrier on dual-core chips.
+- `tamer::rotary`: `QuadratureDecoder::update` decodes arithmetically instead of through a lookup table; the results are unchanged and tested against the old table over all 16 transitions.
+- `rustyfarian-esp-idf-peripherals`: `esp-idf-hal` installs the GPIO ISR service lazily, so an `Encoder` with `iram_isr` set must be created before any `PinDriver::enable_interrupt`; the reverse order already failed with `INVALID_STATE` and still does.
+
+### Fixed
+- `rustyfarian-esp-hal-peripherals`: holds `esp-rom-sys` at `=0.1.5`; a fresh resolve otherwise picks 0.1.6, which needs rustc 1.100 and breaks builds on the tier's MSRV 1.95 and the `esp` 1.97 toolchain.
+
 ## [0.3.0] - 2026-12-04
 
 Wave: `2026-12`

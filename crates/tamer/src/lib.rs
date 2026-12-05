@@ -213,6 +213,8 @@ pub use range_map::RangeMap;
 /// Enable the `hal` feature to get the `QuadratureInput` adapter that reads
 /// two `embedded-hal` `InputPin`s directly.
 pub mod rotary;
+#[cfg(not(target_arch = "avr"))]
+pub use rotary::SeqMailbox;
 pub use rotary::{
     DetentStepsError, EncoderDirection, NoopRotaryEncoder, QuadratureDecoder, RotaryEncoder,
 };
@@ -429,6 +431,8 @@ pub mod prelude {
         SessionState, TriggerMode,
     };
     pub use crate::range_map::RangeMap;
+    #[cfg(not(target_arch = "avr"))]
+    pub use crate::rotary::SeqMailbox;
     pub use crate::rotary::{
         DetentStepsError, EncoderDirection, NoopRotaryEncoder, QuadratureDecoder, RotaryEncoder,
     };
