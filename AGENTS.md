@@ -23,7 +23,7 @@
 Four workspace members under `crates/`:
 
 - `tamer` (`no_std`): pure logic behind traits with `Noop*` mocks.
-- `tamer` modules: `debounce`, `presence`, `rotary`, `button`, `analog`, `range_map`, `smoothing`, `hall`, `tilt`, `mpu6050`, `bme680`, `sht3x`, `hx711`, `tone`, `morse`, `staged`, `touch`, `hotplug`.
+- `tamer` modules: `debounce`, `presence`, `rotary`, `button`, `analog`, `range_map`, `smoothing`, `hall`, `tilt`, `mpu6050`, `bme680`, `sht3x`, `hx711`, `ds3231`, `bh1750`, `tone`, `morse`, `staged`, `touch`, `hotplug`.
 - `signwriter` (`no_std`): graphics-side driver for 128x64 I2C OLEDs (SSD1306 and SH1106) behind `embedded-graphics` `DrawTarget`.
 - `signwriter` hot-plugs through `tamer::hotplug`; see [ADR-013](docs/adr/013-signwriter.md).
 - `rustyfarian-esp-hal-peripherals` (`no_std`): bare-metal esp-hal drivers plus device examples.
@@ -44,6 +44,8 @@ Each hardware tier has a `board` module, selected by one `board-*` feature per b
 - `bme680`: BME680 register map and compensation.
 - `sht3x`: SHT3x command set, CRC-8, fixed-point conversion and single-shot machine; the I2C driver needs `hal`.
 - `hx711`: HX711 load-cell ADC sign extension, tare / scale / temperature math and the `InterruptMask` trait; the clocked driver needs `hal` (ADR-016).
+- `ds3231`: DS3231 real-time clock BCD calendar codec, validated `DateTime`, battery-backed daily alarm and status / temperature decoding; the I2C driver needs `hal`.
+- `bh1750`: BH1750FVI ambient-light sensor opcodes and fixed-point lux conversion; the I2C driver needs `hal`.
 - `tilt`: `atan2` trig via `micromath`.
 - The default build is dependency-free.
 
@@ -69,7 +71,7 @@ Host work needs only `rustc`, `cargo`, and `just`.
 - `just act` with no args runs the five host jobs.
 - `just act idf:chip:c3` runs one matrix cell.
 - `just act list` lists the jobs.
-- `just test-all-features` / `just clippy-all-features`: exercise the `hal`, `hal-async`, `bme680`, `sht3x`, `hx711` + `tilt` features.
+- `just test-all-features` / `just clippy-all-features`: exercise the `hal`, `hal-async`, `bme680`, `sht3x`, `hx711`, `ds3231`, `bh1750` + `tilt` features.
 - `just check-hal` / `just check-idf`: check a hardware tier on device targets (`check-hal`: C3 + S3; `check-idf`: C3).
 - `just check-matrix`: check and clippy both tier libraries on all four ESP32 chips, one at a time.
 - `check-matrix` is slow, needs `espup`, and is not part of `verify`.

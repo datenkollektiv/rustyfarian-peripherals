@@ -27,6 +27,8 @@ timeline
 
     Near term : BME680 hardware validation — lift `bme680` out of experimental (feature-doc)
               : HX711 hardware validation — lift `hx711` out of experimental (feature-doc)
+              : DS3231 examples and hardware validation — lift `ds3231` out of experimental (feature-doc)
+              : BH1750 examples and hardware validation — lift `bh1750` out of experimental (feature-doc)
               : IR hardware validation — `c3/ir-rx`, then the RMT carrier with a logic analyser, then close-out (feature-doc)
               : Temporary dependency holds — drop the `libc` and `esp-rom-sys` holds once upstream moves
 
@@ -69,6 +71,18 @@ See [Feature: BME680 v1](features/bme680-v1.md).
 **Goal:** lift `tamer::hx711` out of experimental by passing `c3/hx711` and `c6/hx711` in both modes on both tiers.
 The first `c6/hx711` run read a floating DT line, so it proved nothing; the scenarios now reject stuck words.
 See [Feature: HX711 v1](features/hx711-v1.md).
+
+## Near term — DS3231 examples and hardware validation
+
+**Goal:** lift `tamer::ds3231` out of experimental: write `{hal,idf}_c3_ds3231` and `bench/c3/ds3231.toml`, then pass `c3/ds3231` on a ZS-042 module.
+The core and driver are host-tested only; the open hardware questions are in the feature doc.
+See [Feature: DS3231 v1](features/ds3231-v1.md).
+
+## Near term — BH1750 examples and hardware validation
+
+**Goal:** lift `tamer::bh1750` out of experimental: write `{hal,idf}_c3_bh1750` and `bench/c3/bh1750.toml`, then pass `c3/bh1750` on a GY-302 module.
+The core and driver are host-tested only; the open hardware questions are in the feature doc.
+See [Feature: BH1750 v1](features/bh1750-v1.md).
 
 ## Near term — IR hardware validation
 

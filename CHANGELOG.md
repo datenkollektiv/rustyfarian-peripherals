@@ -10,12 +10,17 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 ## [Unreleased]
 
 ### Added
+- Examples `{hal,idf}_c3_ds3231` and `{hal,idf}_c3_bh1750` and experimental bench checks `c3/ds3231` and `c3/bh1750` for the experimental `tamer::ds3231` and `tamer::bh1750`; written and link-checked, not yet run on hardware.
 - `rustyfarian-esp-idf-peripherals`: `rotary::EncoderConfig::iram_isr` (default `false`) installs the GPIO ISR service with `ESP_INTR_FLAG_IRAM`, so quadrature edges are serviced while the flash cache is off; the flag is process-global, so every GPIO handler in the firmware must be IRAM-safe.
 - `rustyfarian-esp-idf-peripherals`: `rotary::EncoderError::IsrServiceAlreadyInstalled`, returned when `iram_isr` is set and the GPIO ISR service already exists without an IRAM install by this crate.
 - `rustyfarian-esp-idf-peripherals`: `rotary::EncoderError::IramIsrUnoptimisedBuild`, returned when the crate is built at `opt-level = 0` or with debug assertions (the ISR would call flash-resident atomics or UB checks) and either `iram_isr` is set, or the GPIO ISR service already exists (it may carry the IRAM flag).
 - `rustyfarian-esp-idf-peripherals`: `rotary::EncoderError::NoInternalMemory`, returned when the ISR context cannot be allocated in internal RAM.
 - `tamer::rotary::QuadratureDecoder::resync` reseeds the remembered A/B levels without touching the position or the counters.
 - `tamer::rotary::SeqMailbox`, a single-producer, single-consumer latest-request cell for values consumed from an ISR.
+- `tamer::ds3231` (opt-in `ds3231`, experimental, not yet verified on hardware): BCD calendar codec with a validated `DateTime` (2000 to 2099, ISO `Weekday`, 12-hour registers read correctly), the battery-backed `DailyAlarm` in the alarm-2 registers, `Status` and temperature decoding, and the blocking `Ds3231` driver (`hal`).
+- `tamer::ds3231::Ds3231::init` writes nothing to a device that does not look like a DS3231 (`Error::NotDs3231`, `Error::Time`), and `set_datetime` clears the oscillator-stop flag only after the burst write succeeded.
+- `tamer::bh1750` (opt-in `bh1750`, experimental, not yet verified on hardware): opcodes, `Resolution`, fixed-point `Reading` (decilux, rounded to nearest), and the blocking `Bh1750` driver (`hal`) with a non-waiting continuous mode and a one-time `measure`.
+- `just test-ds3231` and `just test-bh1750`, both part of `just verify` and `just ci-test`.
 
 ### Changed
 - `rustyfarian-esp-idf-peripherals`: in a build at `opt-level = 0` or with debug assertions, `rotary::Encoder::new` fails with `EncoderError::IramIsrUnoptimisedBuild` when the GPIO ISR service already exists, so such a build supports one encoder, created before any other GPIO interrupt user; build this crate with `opt-level` 1 or more and `debug-assertions = false` (a per-package profile override is enough) or with `--release` to lift the limit.

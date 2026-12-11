@@ -290,7 +290,7 @@ clippy:
     cargo clippy {{ host_flags }} -- -D warnings
     cargo clippy {{ signwriter_flags }} --all-targets -- -D warnings
 
-# run clippy with every tamer feature enabled (hal + tilt + bme680 + sht3x + ir + hx711), denying warnings
+# run clippy with every tamer feature enabled (hal + tilt + bme680 + sht3x + ir + hx711 + ds3231 + bh1750), denying warnings
 [group('quality')]
 clippy-all-features:
     cargo clippy {{ tamer_all_features_flags }} -- -D warnings
@@ -328,13 +328,27 @@ test-hx711:
     cargo test {{ host_flags }} --features hx711
     cargo test {{ host_flags }} --features hx711,hal
 
+# `--all-features` never builds the `ds3231`-without-`hal` combination.
+[group('quality')]
+[doc('run host-side unit tests for the DS3231 module alone and with its I2C driver')]
+test-ds3231:
+    cargo test {{ host_flags }} --features ds3231
+    cargo test {{ host_flags }} --features ds3231,hal
+
+# `--all-features` never builds the `bh1750`-without-`hal` combination.
+[group('quality')]
+[doc('run host-side unit tests for the BH1750 module alone and with its I2C driver')]
+test-bh1750:
+    cargo test {{ host_flags }} --features bh1750
+    cargo test {{ host_flags }} --features bh1750,hal
+
 # `--all-features` also never builds `ir` alone; this pins the dependency-free build.
 [group('quality')]
 [doc('run host-side unit tests for the IR codec module alone')]
 test-ir:
     cargo test {{ host_flags }} --features ir
 
-# run host-side unit tests with every tamer feature enabled (hal + tilt + bme680 + sht3x + ir + hx711)
+# run host-side unit tests with every tamer feature enabled (hal + tilt + bme680 + sht3x + ir + hx711 + ds3231 + bh1750)
 [group('quality')]
 test-all-features:
     cargo test {{ tamer_all_features_flags }}
@@ -492,7 +506,7 @@ pre-commit: fmt verify
 
 # non-modifying, offline host verification: format check, check, lint, test
 [group('gates')]
-verify: fmt-check check clippy test test-sht3x test-hx711 test-ir
+verify: fmt-check check clippy test test-sht3x test-hx711 test-ds3231 test-bh1750 test-ir
 
 # CI-equivalent host gate: verify + deny (device jobs: `just ci-riscv`, `ci-xtensa`, `ci-idf <chip>`, `ci-avr`, `ci-avr-upstream`)
 [group('gates')]
@@ -513,7 +527,7 @@ ci-clippy: clippy
 
 # CI job: type-check and test the host-buildable crates
 [group('ci')]
-ci-test: check test test-sht3x test-hx711 test-ir
+ci-test: check test test-sht3x test-hx711 test-ds3231 test-bh1750 test-ir
 
 # CI job: licences, advisories, bans and sources
 [group('ci')]

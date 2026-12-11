@@ -89,6 +89,17 @@
 //!   pulse train.
 //!   With `hal` it adds the `Hx711` driver over `InputPin` and `OutputPin`.
 //!   Experimental: not yet verified on hardware.
+//! - `ds3231` (feature `ds3231`) — DS3231 real-time clock: BCD calendar codec
+//!   with a validated `DateTime` (2000–2099, ISO weekday), the
+//!   battery-backed `DailyAlarm` in the alarm-2 registers, and status /
+//!   temperature decoding.
+//!   With `hal` it adds the `Ds3231` I2C driver.
+//!   Experimental: not yet verified on hardware.
+//! - `bh1750` (feature `bh1750`) — BH1750FVI ambient-light sensor: opcodes
+//!   and fixed-point lux conversion (decilux, rounded to nearest).
+//!   With `hal` it adds the `Bh1750` I2C driver (continuous and one-time
+//!   modes).
+//!   Experimental: not yet verified on hardware.
 //! - [`tone`] — a tone/duration sequencer (melody player) stepping a borrowed
 //!   `&[Note]` table into [`ToneOutput`] values;
 //!   `tamer`'s first output/actuator primitive, feeding a buzzer/PWM/DAC
@@ -343,6 +354,42 @@ pub use hx711::LoadCellScale;
 #[cfg(all(feature = "hx711", feature = "hal"))]
 pub use hx711::Hx711;
 
+/// Maxim DS3231 real-time clock register map, BCD calendar codec, validated
+/// `DateTime`, and the battery-backed daily alarm.
+///
+/// Gated behind the `ds3231` feature, which adds no dependency: the codec is
+/// integer only. The value types [`DateTime`], [`DailyAlarm`] and [`Weekday`]
+/// and, under `hal`, the `Ds3231` driver are re-exported at the crate root;
+/// the other names stay module-scoped because `Status`, `Error` and
+/// `I2C_ADDR` would collide with the other device modules'.
+///
+/// Experimental: not yet verified on hardware, so the API may change in a
+/// minor release.
+#[cfg(feature = "ds3231")]
+pub mod ds3231;
+
+#[cfg(all(feature = "ds3231", feature = "hal"))]
+pub use ds3231::Ds3231;
+#[cfg(feature = "ds3231")]
+pub use ds3231::{DailyAlarm, DateTime, Weekday};
+
+/// ROHM BH1750FVI ambient-light sensor opcodes and fixed-point lux
+/// conversion.
+///
+/// Gated behind the `bh1750` feature, which adds no dependency: the output is
+/// fixed point (decilux), so no float code is needed. Under `hal` the
+/// `Bh1750` driver is re-exported at the crate root; the other names stay
+/// module-scoped because `Resolution`, `Reading`, `Error` and `I2C_ADDR` would
+/// read ambiguously or collide there.
+///
+/// Experimental: not yet verified on hardware, so readings and the API may
+/// change in a minor release.
+#[cfg(feature = "bh1750")]
+pub mod bh1750;
+
+#[cfg(all(feature = "bh1750", feature = "hal"))]
+pub use bh1750::Bh1750;
+
 /// Tone/duration sequencer (melody player) — [`ToneSequencer`], [`Note`],
 /// [`SequenceMode`], [`ToneOutput`], and [`SequenceEvent`].
 ///
@@ -441,6 +488,8 @@ pub mod prelude {
     pub use crate::tone::{Note, SequenceMode, ToneSequencer};
     pub use crate::touch::{SwipeDirection, TouchEvent, TouchPoint, TouchTracker};
 
+    #[cfg(all(feature = "bh1750", feature = "hal"))]
+    pub use crate::bh1750::Bh1750;
     #[cfg(all(feature = "bme680", feature = "hal"))]
     pub use crate::bme680::Bme680;
     #[cfg(feature = "bme680")]
@@ -449,6 +498,10 @@ pub mod prelude {
     pub use crate::button::ButtonInput;
     #[cfg(feature = "hal")]
     pub use crate::debounce::DebouncedInput;
+    #[cfg(all(feature = "ds3231", feature = "hal"))]
+    pub use crate::ds3231::Ds3231;
+    #[cfg(feature = "ds3231")]
+    pub use crate::ds3231::{DailyAlarm, DateTime, Weekday};
     #[cfg(all(feature = "hx711", feature = "hal"))]
     pub use crate::hx711::Hx711;
     #[cfg(feature = "hx711")]

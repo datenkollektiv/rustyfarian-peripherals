@@ -1,0 +1,28 @@
+# EXPERIMENTAL: BH1750 (GY-302) on the shared I2C pogo header (SDA GPIO 6, SCL GPIO 7, ADDR low = address 0x23), blocking driver, both tiers.
+# Prints `L: 123.4 lx`; a wrong address prints an ADDR hint and needs a rebuild with I2C_ADDR_ALT (not a bench step).
+# The room-light readings must be non-zero and not saturated, so a dead SDA line (0.0) and a full-scale reading both fail instead of passing.
+# The cover step is armed (Enter, then act) and log-judged: a reading below 5 lx within 30 s; a dark room passes it trivially.
+# Not yet run on hardware (GY-302 unconfirmed on the rig); the pogo carries one module at a time.
+examples = ["hal_c3_bh1750", "idf_c3_bh1750"]
+
+[[step]]
+say = "Wait for the banner"
+expect = 'BH1750 OK at address 0x23'
+reject = 'no BH1750|bus fault|start failed|PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 15
+optional = true
+arm = false
+
+[[step]]
+say = "Leave the sensor in room light: two non-zero readings"
+expect = ['L: (?:[1-9]\d*\.\d|0\.[1-9]) lx', 'L: (?:[1-9]\d*\.\d|0\.[1-9]) lx']
+reject = 'no BH1750|bus fault|start failed|read failed|saturated|PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 30
+arm = false
+
+[[step]]
+say = "Cover the sensor with a hand: the bench waits for a reading below 5 lx"
+attended = true
+expect = 'L: [0-4]\.\d lx'
+reject = 'read failed|PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 30

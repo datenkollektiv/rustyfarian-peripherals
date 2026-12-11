@@ -107,6 +107,7 @@ Dotted edge: a natural fit, not adopted yet.
 
 - `tamer`: debounce, digital presence detection, rotary decoding, analog normalization, tone sequencing and button-event logic behind traits, with `Noop*` mocks.
 - `tamer`'s opt-in `ir` feature adds an infrared pulse codec (NEC preset) and a frame assembler.
+- `tamer`'s opt-in `ds3231` and `bh1750` features add a real-time clock (calendar codec, battery-backed daily alarm) and an ambient-light sensor (fixed-point lux), each with an I2C driver under `hal`.
 - `tamer` has no hardware dependency.
 - `signwriter`: 128x64 I2C OLED driver for SSD1306 and SH1106 behind `embedded-graphics` `DrawTarget`, with hot-plug over `tamer::hotplug`.
 - `signwriter` is not part of the `tamer` core.
