@@ -212,7 +212,7 @@ cargo yank --version X.Y.Z --undo <crate>
 
 ## Release Record Location
 
-Each release produces files in `release/`:
+Each release produces files in `var/release/` (git-ignored):
 
 1. `YYYY-MM-DD-<version>-preflight.md` — pre-flight assessment
 2. `YYYY-MM-DD-<version>-plan.md` — ordered execution plan
