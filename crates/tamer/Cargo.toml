@@ -49,6 +49,17 @@ ir = []
 # code; adds no dependency. The clocked driver additionally needs `hal`
 # (ADR-016).
 hx711 = []
+# `ds3231`: opt-in DS3231 real-time clock support (`tamer::ds3231`): BCD
+# calendar codec, validated `DateTime`, the battery-backed daily alarm and the
+# status / temperature decoders. Kept optional so the default build carries no
+# DS3231 code; adds no dependency. The I2C driver additionally needs `hal`
+# (ADR-009).
+ds3231 = []
+# `bh1750`: opt-in BH1750FVI ambient-light sensor support (`tamer::bh1750`):
+# opcodes and fixed-point lux conversion. Kept optional so the default build
+# carries no BH1750 code; adds no dependency. The I2C driver additionally
+# needs `hal` (ADR-009).
+bh1750 = []
 
 [dependencies]
 embedded-hal = { workspace = true, optional = true }

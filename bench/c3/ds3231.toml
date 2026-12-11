@@ -1,0 +1,28 @@
+# EXPERIMENTAL: DS3231 (ZS-042) on the shared I2C pogo header (SDA GPIO 6, SCL GPIO 7, address 0x68), blocking driver, both tiers.
+# Prints `2026-01-01 12:00:05 Thu  T: 23.25 degC` once per second; a missing module prints a wiring hint and parks (not a bench step).
+# The alarm step is unattended: Alarm 2 is armed two minutes ahead at boot, so the match line follows within about two minutes.
+# A module left in 12-hour mode by other firmware needs `FORCE_SET` and a rebuild; a 12-hour clock gets a 24-hour alarm, whose match is unverified (docs/features/ds3231-v1.md).
+# Not yet run on hardware (no ZS-042 on the rig); the pogo carries one module at a time.
+examples = ["hal_c3_ds3231", "idf_c3_ds3231"]
+
+[[step]]
+say = "Wait for the banner"
+expect = 'DS3231 OK at address 0x68, T: -?\d+\.\d\d degC'
+reject = 'no DS3231|another device|calendar unreadable|bus fault|init failed|PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 15
+optional = true
+arm = false
+
+[[step]]
+say = "Leave the module alone: two ticking time lines"
+expect = ['20\d\d-\d\d-\d\d \d\d:\d\d:\d\d (Mon|Tue|Wed|Thu|Fri|Sat|Sun)  T: -?\d+\.\d\d degC', '20\d\d-\d\d-\d\d \d\d:\d\d:\d\d (Mon|Tue|Wed|Thu|Fri|Sat|Sun)  T: -?\d+\.\d\d degC']
+reject = 'no DS3231|another device|bus fault|init failed|read failed|PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 30
+arm = false
+
+[[step]]
+say = "Wait for the alarm: Alarm 2 matches within about two minutes"
+expect = 'ALARM (\d\d:\d\d) at \1:0\d'
+reject = 'ALARM (\d\d:\d\d) at (?!\1:)|read failed|PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 150
+arm = false

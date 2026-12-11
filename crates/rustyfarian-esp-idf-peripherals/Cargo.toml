@@ -60,7 +60,7 @@ log = { workspace = true }
 [dev-dependencies]
 # Dev-dependency features apply only to examples/tests under resolver 2, so the
 # library itself stays pure and unaffected by `tamer`'s `hal`/`tilt` features.
-tamer = { workspace = true, features = ["hal", "tilt", "bme680", "sht3x", "hx711"] }
+tamer = { workspace = true, features = ["hal", "tilt", "bme680", "sht3x", "hx711", "ds3231", "bh1750"] }
 # OLED examples only (`idf_c3_oled`): SSD1306/SH1106 driver and its draw API.
 signwriter = { workspace = true }
 embedded-graphics = { workspace = true }
@@ -125,6 +125,12 @@ name = "idf_esp32_rotary"
 
 [[example]]
 name = "idf_c3_sht3x"
+
+[[example]]
+name = "idf_c3_ds3231"
+
+[[example]]
+name = "idf_c3_bh1750"
 
 [[example]]
 name = "idf_c3_tilt_motion"

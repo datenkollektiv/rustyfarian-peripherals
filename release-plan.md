@@ -79,6 +79,8 @@ A gate passes when `--unattended` and `--attended` both pass on one commit; a ch
 | `c6/ir-tx` | pass (C3 receiver judged 28 consecutive NEC decodes) | 2026-11-21 | 1df1daf | C6 DevKitC-1 |
 | `esp32-feather/oled-*` | deferred: no STEMMA QT cable | | | |
 | `c3/bme680`, `c3/bme680-async` | deferred: `bme680` experimental | | | |
+| `c3/ds3231` | deferred: `ds3231` experimental; scenario written, not run (needs a ZS-042) | | | |
+| `c3/bh1750` | deferred: `bh1750` experimental; scenario written, not run (needs a GY-302) | | | |
 | `s3/oled` | n/a: no 3V3 I2C connector (ADR-014) | | | |
 
 Wave 2026-12 stack (`esp-hal` 1.2.3, `esp-idf-hal` 0.48), 2026-12-04: every pass above predates it; no `tamer` or tier source changed, so the rows stand as recorded.

@@ -134,7 +134,7 @@ embassy-futures  = { workspace = true, optional = true }
 esp-println = { workspace = true, features = ["auto"] }
 # Dev-dependency features only apply to examples/tests under resolver 2, so the
 # library itself keeps the pure `tamer` (no `hal`/`tilt`).
-tamer = { workspace = true, features = ["hal", "hal-async", "tilt", "bme680", "sht3x", "hx711"] }
+tamer = { workspace = true, features = ["hal", "hal-async", "tilt", "bme680", "sht3x", "hx711", "ds3231", "bh1750"] }
 # OLED examples only (`hal_c3_oled`): SSD1306/SH1106 driver and its draw API.
 signwriter = { workspace = true }
 embedded-graphics = { workspace = true }
@@ -209,6 +209,14 @@ required-features = ["esp32c3", "rt", "unstable"]
 
 [[example]]
 name = "hal_c3_sht3x"
+required-features = ["esp32c3", "rt", "unstable"]
+
+[[example]]
+name = "hal_c3_ds3231"
+required-features = ["esp32c3", "rt", "unstable"]
+
+[[example]]
+name = "hal_c3_bh1750"
 required-features = ["esp32c3", "rt", "unstable"]
 
 [[example]]

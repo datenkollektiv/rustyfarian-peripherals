@@ -12,4 +12,6 @@ Name files `feature-name-vN.md` and start from [`template.md`](template.md).
 | [IR codec](ir-codec-v1.md) | ships in 0.2.1 (`tamer::ir` + esp-hal RMT bridge); C6 → C3 end to end passed, carrier unmeasured |
 | [SHT3x temperature / humidity](sht3x-v1.md) | ships in 0.2.1; `c6/sht3x` rerun due (driver changed after its pass) |
 | [HX711 load-cell scale](hx711-v1.md) | experimental in 0.2.1; hardware unverified |
+| [DS3231 real-time clock](ds3231-v1.md) | experimental; host-tested, hardware unverified |
+| [BH1750 ambient-light sensor](bh1750-v1.md) | experimental; host-tested, hardware unverified |
 | [IRAM-safe ISR](iram-safe-isr-v1.md) | implemented (opt-in); bench validation pending |

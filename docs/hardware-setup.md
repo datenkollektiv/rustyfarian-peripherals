@@ -26,6 +26,8 @@ The 4-pin header uses the Qwiic / STEMMA QT order GND, 3V3, SDA (GPIO 6), SCL (G
 | SSD1306 / SH1106 OLED | 0x3C | 0x3D |
 | MPU6050 (GY-521) | 0x68 (AD0 low or open) | 0x69 |
 | SHT3x (SHT30 / SHT31 / SHT35) | 0x44 (ADDR low) | 0x45 (ADDR high) |
+| DS3231 (ZS-042) | 0x68 (fixed; same as the MPU6050) | none |
+| BH1750 (GY-302) | 0x23 (ADDR low or open) | 0x5C (ADDR high) |
 
 - Breakout pull-ups add in parallel; two or three boards are fine at 100 kHz.
 - The C3 rig adds 4.7 kΩ pull-ups, because the OLED module has none.
@@ -33,6 +35,9 @@ The 4-pin header uses the Qwiic / STEMMA QT order GND, 3V3, SDA (GPIO 6), SCL (G
 - Calibrate a GY-521 chip up (header pins down); pins up calibrates −1 g and caps tilt at about ±26°.
 - Isolated `AcknowledgeCheckFailed` reads while the power LED dims mean a loose VCC or GND jumper.
 - The SHT3x ADDR pin must be tied to GND or 3V3, never left floating (datasheet section 3.4, Table 8); a bare sensor needs that tie made explicitly.
+- The ZS-042 charges its backup cell through a diode and a 200 Ω resistor from VCC.
+- That is only safe with a rechargeable LIR2032; for a non-rechargeable CR2032, remove the charging diode first.
+- The DS3231 and the MPU6050 both answer at 0x68, so fit only one of them on the pogo at a time.
 
 ## Wiring — HX711 load cell on the I2C pogo pins (ESP32-C3, ESP32-C6)
 
