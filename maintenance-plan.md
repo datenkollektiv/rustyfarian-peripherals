@@ -11,10 +11,10 @@ device-target compile validation, hardware validation, and toolchain freshness.
 Since 2026-12 the esp stack, the family crate lines and the tool tags come from a family **wave** (rustyfarian-ci `conventions/wave.md`, `conventions/waves/<name>.toml`); the root `Cargo.toml` declares the wave it is built against, and `RUSTYFARIAN_CI=<checkout> rustyfarian-cli wave check` compares requirements and pins with it.
 A wave crate is never bumped on its own: a newer upstream release is the signal to plan the next wave.
 
-The first end-to-end cycle ran on 2026-09-25; the artefacts in [`audit/`](audit/)
+The first end-to-end cycle ran on 2026-09-25; the artefacts in `var/audit/`
 (git-ignored) serve as concrete templates for the audit / plan / maintenance file
 structure. The sibling `rustyfarian-ws2812` runs the same protocol and pins the
-same esp stack — its `maintenance-plan.md` and `audit/` history are the reference
+same esp stack — its `maintenance-plan.md` and audit history are the reference
 when a wave arrives there first.
 
 ## Build & Test
@@ -173,7 +173,7 @@ Review during quarterly cycles:
 - [ ] `rustyfarian-cli wave check` against the current wave is clean; a newer wave means a wave move (declaration, requirements, pins and workflows in one change).
 
 ## Maintenance Protocol
-Each cycle produces three files in `audit/` (git-ignored — internal logs):
+Each cycle produces three files in `var/audit/` (git-ignored — internal logs):
 1. `YYYY-MM-DD-<cadence>-audit.md` — read-only assessment.
 2. `YYYY-MM-DD-<cadence>-plan.md` — executable plan derived from the audit.
 3. `YYYY-MM-DD-<cadence>-maintenance.md` — what was actually applied, with outcomes.
