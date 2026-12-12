@@ -30,6 +30,7 @@ timeline
               : DS3231 examples and hardware validation — lift `ds3231` out of experimental (feature-doc)
               : BH1750 examples and hardware validation — lift `bh1750` out of experimental (feature-doc)
               : IR hardware validation — `c3/ir-rx`, then the RMT carrier with a logic analyser, then close-out (feature-doc)
+              : GPIO LED + Blinker — `tamer::led` and tier helpers for rustyfarian-kiteduino (feature-doc)
               : Temporary dependency holds — drop the `libc` and `esp-rom-sys` holds once upstream moves
 
     Mid term  : IRAM-safe encoder ISR — implemented as opt-in; bench validation under NVS / OTA writes pending (feature-doc)
@@ -39,7 +40,7 @@ timeline
               : CST816S chip driver — knob is the first consumer; ADR-007 chip seam (on demand)
               : Presence SessionState byte codec — promote the consumer's local codec after field proof (on demand)
               : Hall v2 — hysteresis, latch sensors, interrupt-driven ADC, shared calibration helper (on demand)
-              : Decide — fold ws2812 in vs. keep sibling (at next real LED use)
+              : Decide — fold ws2812 in vs. keep sibling (at next addressable-LED use)
               : Ecosystem currency — new chips / HAL waves
 ```
 
@@ -84,6 +85,12 @@ See [Feature: DS3231 v1](features/ds3231-v1.md).
 The core and driver are host-tested only; the open hardware questions are in the feature doc.
 See [Feature: BH1750 v1](features/bh1750-v1.md).
 
+## Near term — GPIO LED and Blinker
+
+**Goal:** ship `tamer::led::{Led, Polarity, Blinker}` and an `output_led` helper per tier in a wave-listed `tamer` line, so rustyfarian-kiteduino drops its local `lanternist::led`.
+One app drives the LED in both tiers; only pin construction and the time source differ.
+See [Feature: GPIO LED v1](features/led-v1.md).
+
 ## Near term — IR hardware validation
 
 **Goal:** confirm the IR bridge on hardware and close its feature doc; `c6/ir-tx` (C6 transmit, C3 receive) passed on 2026-11-21.
@@ -120,7 +127,9 @@ Two modules land on demand: touch-region hit-testing (`TouchPoint` → region id
 ## Long term — `ws2812` merge decision
 
 **Goal:** decide whether `rustyfarian-ws2812` folds in as just another output peripheral or stays a sibling.
-Resolve when a real LED consumer next tests the boundary (see [VISION.md](../VISION.md)).
+Resolve when an addressable-LED consumer next tests the boundary (see [VISION.md](../VISION.md)).
+Kiteduino's plain GPIO LED did not: `tamer::led` stands on its own, and pennant can follow a `Blinker` through one app line.
+Open: should pennant take `KeyState` directly, at the cost of a `tamer` dependency?
 
 ---
 
@@ -128,5 +137,5 @@ Resolve when a real LED consumer next tests the boundary (see [VISION.md](../VIS
 
 | Question                                                 | Blocks                | How to resolve                                                    |
 |:---------------------------------------------------------|:----------------------|:------------------------------------------------------------------|
-| Fold `ws2812` in vs. keep it a sibling?                  | ws2812 merge decision | Decide at the next real LED consumer                              |
+| Fold `ws2812` in vs. keep it a sibling?                  | ws2812 merge decision | Decide at the next addressable-LED consumer                       |
 | Do battery / charging devices count as peripherals here? | Power-device drivers  | Lean `rustyfarian-power`; revisit if a charging IC needs a driver |
