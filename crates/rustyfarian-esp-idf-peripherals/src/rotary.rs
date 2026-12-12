@@ -1,4 +1,8 @@
-//! Interrupt-driven rotary-encoder driver — [`Encoder`].
+//! Interrupt-driven rotary-encoder drivers — [`Encoder`] and [`QuadratureEncoder`].
+//!
+//! [`QuadratureEncoder`] is the A/B pair with the ISR and no button, for boards that wire only A and B.
+//! [`Encoder`] is a [`QuadratureEncoder`] plus a polled push button.
+//! Everything below about the ISR, IRAM mode and teardown applies to both.
 //!
 //! Wraps two quadrature GPIO pins (A/B) and a push-button pin, and delegates
 //! all decode/timing logic to the pure [`tamer`] state machines:
@@ -81,8 +85,7 @@ use esp_idf_sys::{esp_err_t, EspError};
 
 use tamer::button::ButtonDecoder;
 pub use tamer::button::ButtonEvent;
-use tamer::rotary::QuadratureDecoder;
-pub use tamer::rotary::{EncoderDirection, NoopRotaryEncoder, RotaryEncoder};
+pub use tamer::rotary::*;
 
 /// Upper bound on the busy-wait for an in-flight ISR in [`wait_idle`].
 ///
@@ -138,13 +141,13 @@ impl PinReg {
     }
 }
 
-/// Per-instance state shared between the GPIO ISR and the owning [`Encoder`].
+/// Per-instance state shared between the GPIO ISR and the owning [`QuadratureEncoder`].
 ///
 /// Allocated once on the heap, inside an [`IsrContextBox`], so its address is
 /// stable for the lifetime of the armed interrupts: a `*mut c_void` pointer to
 /// this struct is registered with `gpio_isr_handler_add` for both the A and B
-/// pins. It must never be embedded by value in [`Encoder`], because
-/// `Encoder::new_with_config` returning `Self` by value would move it and
+/// pins. It must never be embedded by value in [`QuadratureEncoder`], because
+/// `QuadratureEncoder::new_with_config` returning `Self` by value would move it and
 /// invalidate the pointer already handed to ESP-IDF.
 ///
 /// The allocation is made with `heap_caps_malloc(MALLOC_CAP_INTERNAL |
@@ -168,7 +171,7 @@ struct IsrContext {
     /// The quadrature decoder; see the ownership protocol above.
     decoder: UnsafeCell<QuadratureDecoder>,
     /// Accumulated position, mirrored out of `decoder` by the ISR after every
-    /// sample so [`Encoder::position`] is a lock-free atomic load.
+    /// sample so [`QuadratureEncoder::position`] is a lock-free atomic load.
     position: AtomicI32,
     /// Mirror of [`QuadratureDecoder::edge_count`], written by the ISR.
     edges: AtomicU32,
@@ -334,11 +337,11 @@ fn encoder_isr(ctx: &IsrContext) {
 ///
 /// Called directly by the ESP-IDF GPIO ISR dispatcher on a hardware edge.
 /// `arg` must be the `*mut c_void` produced from a live `&IsrContext` — the
-/// same pointer is registered for both pins in `Encoder::new_with_config`.
+/// same pointer is registered for both pins in `QuadratureEncoder::new_with_config`.
 /// The referenced `IsrContext` must remain valid for every call to this
 /// function until both pins have been disarmed and the teardown barriers
 /// (gate/busy quiesce, plus IPC on dual-core) have completed;
-/// `Encoder::drop` upholds this ordering.
+/// `QuadratureEncoder::drop` upholds this ordering.
 /// The body only reaches into `IsrContext` through atomics and, under the gate/busy protocol, the decoder; it allocates nothing and calls no blocking or non-reentrant ESP-IDF API.
 ///
 /// `arg` may be NULL: ESP-IDF v6.1's `gpio_isr_loop` (`gpio.c` lines
@@ -505,7 +508,7 @@ static ISR_SERVICE: Mutex<IsrServiceState> = Mutex::new(IsrServiceState::Unknown
 ///
 /// Default mode (`iram == false`): installs with flags `0`;
 /// `ESP_ERR_INVALID_STATE` is treated as success, since another driver (or a
-/// previous `Encoder`) already installed the service. In a build whose ISR
+/// previous `QuadratureEncoder`) already installed the service. In a build whose ISR
 /// is flash-free, a default-mode encoder works on that service whatever its
 /// flags.
 /// In a build whose ISR is not flash-free ([`ISR_NOT_FLASH_FREE`]) no existing
@@ -633,7 +636,7 @@ unsafe fn arm_gpio_isr(
 
     // SAFETY: `trampoline` is a `'static` `extern "C"` fn satisfying the ISR
     // ABI; `ctx_ptr` is valid for the duration the caller's safety contract
-    // guarantees (upheld by `Encoder::new_with_config` / `Encoder::drop`).
+    // guarantees (upheld by `QuadratureEncoder::new_with_config` / `QuadratureEncoder::drop`).
     let ret = unsafe { esp_idf_svc::sys::gpio_isr_handler_add(pin, Some(trampoline), ctx_ptr) };
     if ret != esp_idf_svc::sys::ESP_OK {
         return Err(ArmFailure {
@@ -660,7 +663,7 @@ unsafe fn arm_gpio_isr(
         });
     }
 
-    log::info!("GPIO {pin}: AnyEdge persistent ISR armed");
+    log::debug!("GPIO {pin}: AnyEdge persistent ISR armed");
     Ok(())
 }
 
@@ -696,7 +699,8 @@ unsafe fn disarm_gpio_isr(pin: i32) -> bool {
     r1 == esp_idf_svc::sys::ESP_OK && r2 == esp_idf_svc::sys::ESP_OK
 }
 
-/// Errors returned by [`Encoder::new`] / [`Encoder::new_with_config`].
+/// Errors returned by [`Encoder::new`] / [`Encoder::new_with_config`] and
+/// [`QuadratureEncoder::new`] / [`QuadratureEncoder::new_with_config`].
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum EncoderError {
@@ -847,27 +851,20 @@ impl Default for EncoderConfig {
 
 /// Interrupt-driven rotary encoder with a button.
 ///
+/// A [`QuadratureEncoder`] for the A/B pins plus a polled push button.
 /// Quadrature decoding runs entirely inside a GPIO ISR shared by the A and B
 /// pins (see the [module docs](self)); [`Encoder::update`] only polls the
 /// button for debounce/click/long-press/double-click timing.
 ///
-/// `pin_a` and `pin_b` are retained as fields to keep the GPIO pins
-/// configured (input + pull-up) for the encoder's lifetime, and to serve the
-/// [`pin_a_is_high`](Encoder::pin_a_is_high) /
-/// [`pin_b_is_high`](Encoder::pin_b_is_high) diagnostic reads. Interrupts are
-/// registered via raw ESP-IDF FFI, *not* `PinDriver::subscribe`, so these
-/// `PinDriver`s must outlive the armed interrupts — [`Drop`] tears the
-/// interrupts down before the pins (and the heap-allocated ISR context) are
-/// released.
+/// Wire only A and B? Use [`QuadratureEncoder`] directly.
 pub struct Encoder<'d> {
-    pin_a: PinDriver<'d, Input>,
-    pin_b: PinDriver<'d, Input>,
+    // Field declaration order is part of teardown, and `Encoder` has no `Drop`
+    // of its own: `quad` is declared first, so its `Drop` (interrupts disarmed,
+    // ISR context released) and its pins are dropped before the button.
+    // The ISR never touches the button pin.
+    quad: QuadratureEncoder<'d>,
     button: PinDriver<'d, Input>,
     button_sm: ButtonDecoder,
-    /// Heap-allocated (internal RAM) so its address is stable across
-    /// `new_with_config` returning `Self` by value — see [`IsrContext`]. `ManuallyDrop` so
-    /// [`Drop`] can leak it when the teardown barrier fails.
-    ctx: ManuallyDrop<IsrContextBox>,
 }
 
 impl<'d> Encoder<'d> {
@@ -895,6 +892,198 @@ impl<'d> Encoder<'d> {
     ///
     /// # Errors
     ///
+    /// The errors are those of
+    /// [`QuadratureEncoder::new_with_config`], and
+    /// [`EncoderError::Pin`] is also returned if configuring the button pin as
+    /// an input fails.
+    /// Configuration and IRAM-mode checks run before any pin is touched.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: `steps_per_detent == 0` is validated and rejected
+    /// before [`QuadratureDecoder::new`] (which would otherwise panic on
+    /// that input) is called.
+    ///
+    /// # Operational notes
+    ///
+    /// See [`QuadratureEncoder::new_with_config`]; they apply unchanged.
+    pub fn new_with_config(
+        pin_a: impl InputPin + OutputPin + 'd,
+        pin_b: impl InputPin + OutputPin + 'd,
+        button: impl InputPin + OutputPin + 'd,
+        config: EncoderConfig,
+    ) -> Result<Self, EncoderError> {
+        // Validate before touching any pin or shared state; the probe decoder
+        // is discarded. `QuadratureEncoder` repeats both checks.
+        QuadratureDecoder::try_new(true, true, config.steps_per_detent)
+            .map_err(|_| EncoderError::InvalidConfig)?;
+
+        // Reject before touching anything.
+        if config.iram_isr && ISR_NOT_FLASH_FREE {
+            return Err(EncoderError::IramIsrUnoptimisedBuild);
+        }
+
+        let button = PinDriver::input(button, Pull::Up)?;
+        let quad = QuadratureEncoder::new_with_config(pin_a, pin_b, config)?;
+
+        // Seed the button decoder from a live read, so a button already held
+        // at construction does not register an artificial press.
+        let button_pressed = button.is_low();
+        Ok(Self {
+            quad,
+            button,
+            button_sm: ButtonDecoder::new(
+                button_pressed,
+                config.debounce_ms,
+                config.long_press_ms,
+                config.double_click_ms,
+            ),
+        })
+    }
+
+    /// Polls the button for debounce/click/long-press/double-click timing.
+    ///
+    /// Quadrature decoding is handled entirely by the GPIO ISR; this method
+    /// only reads the button pin and ticks the internal [`ButtonDecoder`].
+    /// `now_ms` is a monotonic millisecond timestamp — pass the same clock
+    /// consistently across calls. Call this regularly (the debounce/
+    /// long-press/double-click windows are measured against `now_ms`, not
+    /// against call frequency, but a gesture is only ever detected on a call
+    /// to `update`).
+    pub fn update(&mut self, now_ms: u64) -> Option<ButtonEvent> {
+        let pressed = self.button.is_low();
+        self.button_sm.update(pressed, now_ms)
+    }
+
+    /// Returns the current encoder position (a lock-free atomic load).
+    #[must_use]
+    pub fn position(&self) -> i32 {
+        self.quad.position()
+    }
+
+    /// Overwrites the encoder position and clears the decoder's internal
+    /// accumulator.
+    ///
+    /// See [`QuadratureEncoder::set_position`] for the ISR hold-off and its limits.
+    pub fn set_position(&mut self, position: i32) {
+        self.quad.set_position(position);
+    }
+
+    /// Resets the encoder position to zero.
+    pub fn reset(&mut self) {
+        self.quad.reset();
+    }
+
+    /// Returns the current debounced (stable) button-pressed state.
+    #[must_use]
+    pub fn is_button_pressed(&self) -> bool {
+        self.button_sm.is_pressed()
+    }
+
+    /// Total ISR invocation count since the interrupts were armed.
+    ///
+    /// **Diagnostic only**; see [`QuadratureEncoder::isr_count`].
+    #[must_use]
+    pub fn isr_count(&self) -> u32 {
+        self.quad.isr_count()
+    }
+
+    /// Number of A/B level changes fed to the decoder since construction.
+    ///
+    /// **Diagnostic only**; see [`QuadratureEncoder::edge_count`].
+    #[must_use]
+    pub fn edge_count(&self) -> u32 {
+        self.quad.edge_count()
+    }
+
+    /// Number of samples that skipped a Gray-code state since construction.
+    ///
+    /// **Diagnostic only**; see [`QuadratureEncoder::skipped_count`].
+    #[must_use]
+    pub fn skipped_count(&self) -> u32 {
+        self.quad.skipped_count()
+    }
+
+    /// Current level of the A pin (diagnostics).
+    #[must_use]
+    pub fn pin_a_is_high(&self) -> bool {
+        self.quad.pin_a_is_high()
+    }
+
+    /// Current level of the B pin (diagnostics).
+    #[must_use]
+    pub fn pin_b_is_high(&self) -> bool {
+        self.quad.pin_b_is_high()
+    }
+}
+
+impl RotaryEncoder for Encoder<'_> {
+    fn update(&mut self, now_ms: u64) -> Option<ButtonEvent> {
+        Encoder::update(self, now_ms)
+    }
+
+    fn position(&self) -> i32 {
+        Encoder::position(self)
+    }
+
+    fn set_position(&mut self, position: i32) {
+        Encoder::set_position(self, position);
+    }
+
+    fn reset(&mut self) {
+        Encoder::reset(self);
+    }
+
+    fn is_button_pressed(&self) -> bool {
+        Encoder::is_button_pressed(self)
+    }
+}
+
+/// Interrupt-driven quadrature decoder: the A/B pins and the GPIO ISR, no button.
+///
+/// This is the encoder for boards that wire only A and B.
+/// [`Encoder`] is this type plus a polled push button.
+///
+/// Quadrature decoding runs entirely inside a GPIO ISR shared by the A and B
+/// pins (see the [module docs](self)); there is nothing to poll.
+/// Only the [`steps_per_detent`](EncoderConfig::steps_per_detent) and [`iram_isr`](EncoderConfig::iram_isr) fields of [`EncoderConfig`] are used; the button timings are ignored.
+///
+/// `pin_a` and `pin_b` are retained as fields to keep the GPIO pins
+/// configured (input + pull-up) for the encoder's lifetime, and to serve the
+/// [`pin_a_is_high`](QuadratureEncoder::pin_a_is_high) /
+/// [`pin_b_is_high`](QuadratureEncoder::pin_b_is_high) diagnostic reads. Interrupts are
+/// registered via raw ESP-IDF FFI, *not* `PinDriver::subscribe`, so these
+/// `PinDriver`s must outlive the armed interrupts — [`Drop`] tears the
+/// interrupts down before the pins (and the heap-allocated ISR context) are
+/// released.
+pub struct QuadratureEncoder<'d> {
+    pin_a: PinDriver<'d, Input>,
+    pin_b: PinDriver<'d, Input>,
+    /// Heap-allocated (internal RAM) so its address is stable across
+    /// `new_with_config` returning `Self` by value — see [`IsrContext`]. `ManuallyDrop` so
+    /// [`Drop`] can leak it when the teardown barrier fails.
+    ctx: ManuallyDrop<IsrContextBox>,
+}
+
+impl<'d> QuadratureEncoder<'d> {
+    /// Creates a new quadrature encoder with the default [`EncoderConfig`] (EC11
+    /// full-step).
+    ///
+    /// # Errors
+    ///
+    /// See [`new_with_config`](QuadratureEncoder::new_with_config).
+    pub fn new(pin_a: impl InputPin + 'd, pin_b: impl InputPin + 'd) -> Result<Self, EncoderError> {
+        Self::new_with_config(pin_a, pin_b, EncoderConfig::default())
+    }
+
+    /// Creates a new quadrature encoder with a custom [`EncoderConfig`].
+    ///
+    /// Configures both pins as inputs with an internal pull-up, seeds
+    /// the [`QuadratureDecoder`] from a *live* read of each pin, and arms
+    /// persistent `AnyEdge` interrupts on the A and B pins.
+    ///
+    /// # Errors
+    ///
     /// Returns [`EncoderError::InvalidConfig`] if
     /// `config.steps_per_detent == 0`, or if a pin number cannot be read from
     /// the chip's GPIO input registers (a pin of 32 or more on C3 / C6).
@@ -908,7 +1097,7 @@ impl<'d> Encoder<'d> {
     /// crate with flags `0`. Returns
     /// [`EncoderError::NoInternalMemory`] if the ISR context cannot be
     /// allocated in internal RAM. Returns [`EncoderError::Pin`] if
-    /// configuring any of the three pins as an input fails. Returns
+    /// configuring either pin as an input fails. Returns
     /// [`EncoderError::Isr`] if installing the shared ESP-IDF GPIO ISR
     /// service, or arming the interrupt on either the A or B pin, fails; on
     /// this path any interrupt already armed for this instance is disarmed
@@ -947,9 +1136,8 @@ impl<'d> Encoder<'d> {
     ///   call installs the GPIO ISR service itself: one encoder, created
     ///   before any other GPIO interrupt user.
     pub fn new_with_config(
-        pin_a: impl InputPin + OutputPin + 'd,
-        pin_b: impl InputPin + OutputPin + 'd,
-        button: impl InputPin + OutputPin + 'd,
+        pin_a: impl InputPin + 'd,
+        pin_b: impl InputPin + 'd,
         config: EncoderConfig,
     ) -> Result<Self, EncoderError> {
         // Validate before touching any pin or shared state; the probe decoder
@@ -966,7 +1154,6 @@ impl<'d> Encoder<'d> {
 
         let pin_a = PinDriver::input(pin_a, Pull::Up)?;
         let pin_b = PinDriver::input(pin_b, Pull::Up)?;
-        let button = PinDriver::input(button, Pull::Up)?;
 
         // `PinDriver::pin()` returns `PinId` (`u8`) in esp-idf-hal 0.46 through 0.48;
         // widen to `i32` for both the `IsrContext` field and the raw
@@ -981,7 +1168,7 @@ impl<'d> Encoder<'d> {
         // decoder from the live hardware state rather than an assumed one.
         let initial_a = pin_a.is_high();
         let initial_b = pin_b.is_high();
-        log::info!(
+        log::debug!(
             "Encoder init: A(GPIO{num_a})={initial_a} B(GPIO{num_b})={initial_b} steps_per_detent={}",
             config.steps_per_detent
         );
@@ -1019,9 +1206,9 @@ impl<'d> Encoder<'d> {
         // as `ctx` (ultimately `self.ctx`) is alive.
         let ctx_ptr = ctx.as_ptr().cast::<c_void>();
 
-        log::info!("Configuring encoder A (GPIO {num_a})...");
+        log::debug!("Configuring encoder A (GPIO {num_a})...");
         // SAFETY: `ctx_ptr` points at `ctx`, which outlives the armed
-        // interrupt (`Encoder::drop` disarms both pins and waits out the
+        // interrupt (`QuadratureEncoder::drop` disarms both pins and waits out the
         // quiesce and IPC barriers before the context is freed).
         // `encoder_isr_trampoline` is a `'static` ISR-safe `extern "C"` fn.
         if let Err(e) = unsafe { arm_gpio_isr(num_a, encoder_isr_trampoline, ctx_ptr) } {
@@ -1038,7 +1225,7 @@ impl<'d> Encoder<'d> {
             return Err(e.error);
         }
 
-        log::info!("Configuring encoder B (GPIO {num_b})...");
+        log::debug!("Configuring encoder B (GPIO {num_b})...");
         if let Err(e) = unsafe { arm_gpio_isr(num_b, encoder_isr_trampoline, ctx_ptr) } {
             // SAFETY: pin A was fully armed above and must be disarmed so no
             // dangling ISR fires on it after this constructor returns `Err`.
@@ -1071,35 +1258,7 @@ impl<'d> Encoder<'d> {
         ctx.skipped.store(0, Ordering::Relaxed);
         ctx.gate.store(1, Ordering::Release);
 
-        // Seed the button decoder from a live read, so a button already held
-        // at construction does not register an artificial press.
-        let button_pressed = button.is_low();
-        Ok(Self {
-            pin_a,
-            pin_b,
-            button,
-            button_sm: ButtonDecoder::new(
-                button_pressed,
-                config.debounce_ms,
-                config.long_press_ms,
-                config.double_click_ms,
-            ),
-            ctx,
-        })
-    }
-
-    /// Polls the button for debounce/click/long-press/double-click timing.
-    ///
-    /// Quadrature decoding is handled entirely by the GPIO ISR; this method
-    /// only reads the button pin and ticks the internal [`ButtonDecoder`].
-    /// `now_ms` is a monotonic millisecond timestamp — pass the same clock
-    /// consistently across calls. Call this regularly (the debounce/
-    /// long-press/double-click windows are measured against `now_ms`, not
-    /// against call frequency, but a gesture is only ever detected on a call
-    /// to `update`).
-    pub fn update(&mut self, now_ms: u64) -> Option<ButtonEvent> {
-        let pressed = self.button.is_low();
-        self.button_sm.update(pressed, now_ms)
+        Ok(Self { pin_a, pin_b, ctx })
     }
 
     /// Returns the current encoder position (a lock-free atomic load).
@@ -1114,7 +1273,7 @@ impl<'d> Encoder<'d> {
     /// The ISR is held off while the decoder is rewritten: the gate is closed,
     /// an in-flight ISR invocation is waited out, the decoder and the position
     /// mirror are written, the remembered A/B levels are reseeded from the live
-    /// pins, and the gate is reopened. [`position`](Encoder::position) returns
+    /// pins, and the gate is reopened. [`position`](QuadratureEncoder::position) returns
     /// the new value immediately. Edges that arrive in that few-microsecond
     /// window are not decoded (the same behaviour as the constructor's
     /// startup window), which can at worst cost one detent.
@@ -1146,19 +1305,13 @@ impl<'d> Encoder<'d> {
         self.set_position(0);
     }
 
-    /// Returns the current debounced (stable) button-pressed state.
-    #[must_use]
-    pub fn is_button_pressed(&self) -> bool {
-        self.button_sm.is_pressed()
-    }
-
     /// Total ISR invocation count since the interrupts were armed.
     ///
     /// **Diagnostic only** — intended for bring-up (e.g. confirming edges are
     /// arriving) and not part of the semantic contract. It counts raw ISR
     /// entries, not detents, saturates by wrapping (`u32`), and its exact value
     /// may change between versions. Do not build application logic on it; use
-    /// [`position`](Encoder::position) for motion.
+    /// [`position`](QuadratureEncoder::position) for motion.
     #[must_use]
     pub fn isr_count(&self) -> u32 {
         self.ctx.isr_count.load(Ordering::Relaxed)
@@ -1200,29 +1353,7 @@ impl<'d> Encoder<'d> {
     }
 }
 
-impl RotaryEncoder for Encoder<'_> {
-    fn update(&mut self, now_ms: u64) -> Option<ButtonEvent> {
-        Encoder::update(self, now_ms)
-    }
-
-    fn position(&self) -> i32 {
-        Encoder::position(self)
-    }
-
-    fn set_position(&mut self, position: i32) {
-        Encoder::set_position(self, position);
-    }
-
-    fn reset(&mut self) {
-        Encoder::reset(self);
-    }
-
-    fn is_button_pressed(&self) -> bool {
-        Encoder::is_button_pressed(self)
-    }
-}
-
-impl Drop for Encoder<'_> {
+impl Drop for QuadratureEncoder<'_> {
     /// Tears down the armed interrupts before the `PinDriver`s and the
     /// heap-allocated [`IsrContext`] are released.
     ///
@@ -1272,8 +1403,8 @@ impl Drop for Encoder<'_> {
 
         // SAFETY: `pin_a` / `pin_b` were successfully armed together in
         // `new_with_config` — a construction failure tears itself down and
-        // never produces an `Encoder` — so both are valid, previously-armed
-        // GPIO numbers.
+        // never produces a `QuadratureEncoder` — so both are valid,
+        // previously-armed GPIO numbers.
         let disarmed = unsafe { disarm_gpio_isr(self.ctx.pin_a) & disarm_gpio_isr(self.ctx.pin_b) };
 
         // Quiesce, IPC barrier, then free (or leak on disarm/barrier

@@ -22,6 +22,10 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 - `rustyfarian-esp-idf-peripherals`: `rotary::EncoderError::IsrServiceAlreadyInstalled`, returned when `iram_isr` is set and the GPIO ISR service already exists without an IRAM install by this crate.
 - `rustyfarian-esp-idf-peripherals`: `rotary::EncoderError::IramIsrUnoptimisedBuild`, returned when the crate is built at `opt-level = 0` or with debug assertions (the ISR would call flash-resident atomics or UB checks) and either `iram_isr` is set, or the GPIO ISR service already exists (it may carry the IRAM flag).
 - `rustyfarian-esp-idf-peripherals`: `rotary::EncoderError::NoInternalMemory`, returned when the ISR context cannot be allocated in internal RAM.
+- `rustyfarian-esp-hal-peripherals`: `rotary::QuadratureEncoder<'d>`, an interrupt-driven A/B encoder with no button pin; `new(pin_a, pin_b)` and `new_with_config`, plus `position`, `set_position`, `reset`, `isr_count`, `edge_count`, `skipped_count` and the pin levels; the app's GPIO handler must be installed before it is created.
+- `rustyfarian-esp-idf-peripherals`: `rotary::QuadratureEncoder<'d>`, the same constructors and methods as the esp-hal type, over the GPIO ISR; several instances may exist.
+- `rustyfarian-esp-idf-peripherals`: `rotary` re-exports the whole `tamer::rotary` module with `pub use tamer::rotary::*`.
+- Examples `hal_c3_quadrature` and `idf_c3_quadrature` (A=GPIO 0, B=GPIO 1) and bench check `c3-rotary/quadrature`; they rebuild and drop the encoder once at boot to prove teardown; written and link-checked, not yet run on hardware.
 - `tamer::rotary::QuadratureDecoder::resync` reseeds the remembered A/B levels without touching the position or the counters.
 - `tamer::rotary::SeqMailbox`, a single-producer, single-consumer latest-request cell for values consumed from an ISR.
 - `tamer::ds3231` (opt-in `ds3231`, experimental, not yet verified on hardware): BCD calendar codec with a validated `DateTime` (2000 to 2099, ISO `Weekday`, 12-hour registers read correctly), the battery-backed `DailyAlarm` in the alarm-2 registers, `Status` and temperature decoding, and the blocking `Ds3231` driver (`hal`).
@@ -40,6 +44,9 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 - `rustyfarian-esp-idf-peripherals`: `Drop` quiesces the ISR with a bounded wait on a busy flag and the existing IPC barrier on dual-core chips.
 - `tamer::rotary`: `QuadratureDecoder::update` decodes arithmetically instead of through a lookup table; the results are unchanged and tested against the old table over all 16 transitions.
 - `rustyfarian-esp-idf-peripherals`: `esp-idf-hal` installs the GPIO ISR service lazily, so an `Encoder` with `iram_isr` set must be created before any `PinDriver::enable_interrupt`; the reverse order already failed with `INVALID_STATE` and still does.
+- `rustyfarian-esp-hal-peripherals`: `rotary::InterruptEncoder` is built on `QuadratureEncoder`, and the idf `rotary::Encoder` is built on the idf `QuadratureEncoder`; both keep their public API, bounds and errors.
+- `rustyfarian-esp-idf-peripherals`: the encoder construction logs (init, configuring A and B) are `debug!` instead of `info!`, so both tiers print the same boot output.
+- The rotary examples simplify: `hal_{c3,c6,esp32}_rotary_isr` and `idf_{c3,c6,esp32,s3}_rotary` log `button: {:?}` instead of a five-arm match, and the idf ones use `std::time::Instant` instead of an FFI helper; the printed output is unchanged.
 
 ### Fixed
 - `rustyfarian-esp-idf-peripherals`: holds `libc` below 0.2.192 (`>=0.2.190, <0.2.192`); a fresh resolve otherwise picks 0.2.192, which dropped `flock` for ESP-IDF and breaks the `esp-idf-sys` 0.39 build on every ESP-IDF target.

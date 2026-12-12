@@ -17,4 +17,4 @@ Name files `feature-name-vN.md` and start from [`template.md`](template.md).
 | [IRAM-safe ISR](iram-safe-isr-v1.md) | implemented (opt-in); bench validation pending |
 | [GPIO LED](led-v1.md) | implemented; host-tested, examples link-checked, hardware unverified; ships with the next `tamer` line |
 | [Tier helper aliases](tier-aliases-v1.md) | implemented; host gates and example link-checks only, hardware unverified; ships with the next tier release |
-| [Quadrature encoder](quadrature-encoder-v1.md) | designed; button-less interrupt encoder for both tiers, not yet implemented |
+| [Quadrature encoder](quadrature-encoder-v1.md) | implemented; host gates and link checks, hardware unverified |

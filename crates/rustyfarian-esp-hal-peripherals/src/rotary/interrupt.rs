@@ -4,6 +4,9 @@
 //! [`position`](InterruptEncoder::position) stays current while the main
 //! context is busy; button gestures are polled synchronously.
 //!
+//! [`QuadratureEncoder`] is the A/B-only core for boards without a button pin;
+//! [`InterruptEncoder`] wraps it and adds the polled button.
+//!
 //! [`InterruptEncoder`] implements [`tamer::rotary::RotaryEncoder`], so
 //! application code can be tier-agnostic across this and the IDF `Encoder`.
 //! The trait impl delegates to the inherent methods, which remain available.
@@ -36,7 +39,8 @@
 //! esp-hal allows a single user GPIO handler, and it belongs to the
 //! application.
 //! The application installs it and calls [`on_gpio_interrupt`] from it;
-//! the hook is a cheap no-op while no [`InterruptEncoder`] exists.
+//! the hook is a cheap no-op while no [`QuadratureEncoder`] or
+//! [`InterruptEncoder`] exists.
 //! `Priority3` is recommended: it preempts task-context work yet leaves the
 //! higher levels free for time-critical peripherals.
 //!
@@ -77,10 +81,10 @@
 //!
 //! # Single instance
 //!
-//! The decoder lives in one static slot, so only one [`InterruptEncoder`] can
-//! exist.
+//! The decoder lives in one static slot, so at most one [`QuadratureEncoder`] or [`InterruptEncoder`]
+//! can exist at a time.
 //! This is an intentional limitation of the esp-hal tier (the IDF `Encoder`
-//! supports several instances); a second [`new`](InterruptEncoder::new) fails with
+//! supports several instances); a second `new` of either type fails with
 //! [`EncoderError::AlreadyInUse`] until the first is dropped.
 //! The handle is `!Send`: create and drop it on the core that runs the
 //! handler.
@@ -307,52 +311,53 @@ pub fn on_gpio_interrupt() {
     });
 }
 
-/// Interrupt-driven rotary encoder with a button.
+/// Interrupt-driven quadrature decoder for the A/B pins, without a button.
 ///
 /// Quadrature decoding runs in the application's GPIO handler via
-/// [`on_gpio_interrupt`]; [`InterruptEncoder::update`] only polls the button
-/// for debounce/click/long-press/double-click timing.
+/// [`on_gpio_interrupt`].
+/// Use it when the board has no push-button pin; [`InterruptEncoder`] wraps it
+/// and adds a polled button.
 /// See the [module docs](crate::rotary::interrupt) for the handler setup and the single-instance
 /// rule.
-pub struct InterruptEncoder<'d> {
+pub struct QuadratureEncoder<'d> {
     pin_a: Input<'d>,
     pin_b: Input<'d>,
-    button: Input<'d>,
-    button_sm: ButtonDecoder,
     /// Keeps the handle `!Send` so it is created and dropped on the core that
     /// runs the handler.
     _not_send: PhantomData<*const ()>,
 }
 
-impl<'d> InterruptEncoder<'d> {
+impl<'d> QuadratureEncoder<'d> {
     /// Creates a new encoder with the default [`EncoderConfig`] (EC11
     /// full-step).
     ///
+    /// The application must already have installed its GPIO handler (see the
+    /// [module docs](crate::rotary::interrupt)); without it esp-hal's default
+    /// handler disarms the pin interrupt after the first edge.
+    ///
     /// # Errors
     ///
-    /// See [`new_with_config`](InterruptEncoder::new_with_config).
-    pub fn new(
-        pin_a: impl InputPin + 'd,
-        pin_b: impl InputPin + 'd,
-        button: impl InputPin + 'd,
-    ) -> Result<Self, EncoderError> {
-        Self::new_with_config(pin_a, pin_b, button, EncoderConfig::default())
+    /// See [`new_with_config`](QuadratureEncoder::new_with_config).
+    pub fn new(pin_a: impl InputPin + 'd, pin_b: impl InputPin + 'd) -> Result<Self, EncoderError> {
+        Self::new_with_config(pin_a, pin_b, EncoderConfig::default())
     }
 
     /// Creates a new encoder with a custom [`EncoderConfig`].
     ///
-    /// Configures all three pins as inputs with an internal pull-up, seeds the
-    /// decoders from a *live* read of each pin (so a button already held at
-    /// construction does not register a phantom press), and finally arms the
-    /// any-edge interrupt on A and B.
+    /// Only `steps_per_detent` is used; the button timings are ignored.
+    /// Configures both pins as inputs with an internal pull-up, seeds the
+    /// decoder from a *live* read of each pin, and finally arms the any-edge
+    /// interrupt on A and B.
     /// The application must already have installed its GPIO handler (see the
-    /// [module docs](crate::rotary::interrupt)), otherwise nothing feeds the decoder.
+    /// [module docs](crate::rotary::interrupt)), otherwise nothing feeds the
+    /// decoder; esp-hal's default handler disarms the pin interrupt after the
+    /// first edge.
     ///
     /// # Errors
     ///
     /// Returns [`EncoderError::InvalidConfig`] if
     /// `config.steps_per_detent == 0`, and [`EncoderError::AlreadyInUse`] if
-    /// another [`InterruptEncoder`] is alive.
+    /// another [`QuadratureEncoder`] or [`InterruptEncoder`] is alive.
     ///
     /// # Panics
     ///
@@ -361,7 +366,6 @@ impl<'d> InterruptEncoder<'d> {
     pub fn new_with_config(
         pin_a: impl InputPin + 'd,
         pin_b: impl InputPin + 'd,
-        button: impl InputPin + 'd,
         config: EncoderConfig,
     ) -> Result<Self, EncoderError> {
         // Validate before touching any pin or shared state; the probe decoder
@@ -390,8 +394,6 @@ impl<'d> InterruptEncoder<'d> {
         let input_config = InputConfig::default().with_pull(Pull::Up);
         let mut pin_a = Input::new(pin_a, input_config);
         let mut pin_b = Input::new(pin_b, input_config);
-        let button = Input::new(button, input_config);
-        let button_pressed = button.is_low();
 
         // Seed from the live levels and publish the pins in one critical
         // section (see the lifecycle notes above).
@@ -420,28 +422,8 @@ impl<'d> InterruptEncoder<'d> {
         Ok(Self {
             pin_a,
             pin_b,
-            button,
-            button_sm: ButtonDecoder::new(
-                button_pressed,
-                config.debounce_ms,
-                config.long_press_ms,
-                config.double_click_ms,
-            ),
             _not_send: PhantomData,
         })
-    }
-
-    /// Polls the button for debounce/click/long-press/double-click timing.
-    ///
-    /// Quadrature decoding happens in the interrupt; this method only reads
-    /// the button pin and ticks the internal [`ButtonDecoder`], without taking
-    /// any lock.
-    /// `now_ms` is a monotonic millisecond timestamp — pass the same clock
-    /// consistently across calls.
-    /// A gesture is only ever detected on a call to `update`.
-    pub fn update(&mut self, now_ms: u64) -> Option<ButtonEvent> {
-        let pressed = self.button.is_low();
-        self.button_sm.update(pressed, now_ms)
     }
 
     /// Returns the current encoder position.
@@ -459,12 +441,6 @@ impl<'d> InterruptEncoder<'d> {
     /// Resets the encoder position to zero.
     pub fn reset(&mut self) {
         self.set_position(0);
-    }
-
-    /// Returns the current debounced (stable) button-pressed state.
-    #[must_use]
-    pub fn is_button_pressed(&self) -> bool {
-        self.button_sm.is_pressed()
     }
 
     /// Number of GPIO interrupts that carried an A/B edge since construction.
@@ -519,6 +495,179 @@ impl<'d> InterruptEncoder<'d> {
     }
 }
 
+impl Drop for QuadratureEncoder<'_> {
+    fn drop(&mut self) {
+        // Outside the critical section, for the same lock-order reason as in
+        // `new_with_config`.
+        self.pin_a.unlisten();
+        self.pin_b.unlisten();
+        self.pin_a.clear_interrupt();
+        self.pin_b.clear_interrupt();
+        // Zero the pin cells and free the slot in one critical section, so a
+        // `new` on another core cannot publish into the gap.
+        critical_section::with(|cs| {
+            PIN_A.store(0, Ordering::Release);
+            PIN_B.store(0, Ordering::Release);
+            SLOT.borrow_ref_mut(cs).take();
+        });
+    }
+}
+
+/// Interrupt-driven rotary encoder with a button.
+///
+/// Quadrature decoding runs in the application's GPIO handler via
+/// [`on_gpio_interrupt`]; [`InterruptEncoder::update`] only polls the button
+/// for debounce/click/long-press/double-click timing.
+/// It wraps a [`QuadratureEncoder`] and adds the polled button.
+/// See the [module docs](crate::rotary::interrupt) for the handler setup and the single-instance
+/// rule.
+pub struct InterruptEncoder<'d> {
+    // Field declaration order is part of teardown: `quad` is declared first, so
+    // its `Drop` (unlisten, free the slot) and its pins go before the button.
+    // Do not add a `Drop` impl here or reorder the fields.
+    quad: QuadratureEncoder<'d>,
+    button: Input<'d>,
+    button_sm: ButtonDecoder,
+}
+
+impl<'d> InterruptEncoder<'d> {
+    /// Creates a new encoder with the default [`EncoderConfig`] (EC11
+    /// full-step).
+    ///
+    /// # Errors
+    ///
+    /// See [`new_with_config`](InterruptEncoder::new_with_config).
+    pub fn new(
+        pin_a: impl InputPin + 'd,
+        pin_b: impl InputPin + 'd,
+        button: impl InputPin + 'd,
+    ) -> Result<Self, EncoderError> {
+        Self::new_with_config(pin_a, pin_b, button, EncoderConfig::default())
+    }
+
+    /// Creates a new encoder with a custom [`EncoderConfig`].
+    ///
+    /// Configures all three pins as inputs with an internal pull-up, seeds the
+    /// decoders from a *live* read of each pin (so a button already held at
+    /// construction does not register a phantom press), and finally arms the
+    /// any-edge interrupt on A and B.
+    /// The application must already have installed its GPIO handler (see the
+    /// [module docs](crate::rotary::interrupt)), otherwise nothing feeds the decoder.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EncoderError::InvalidConfig`] if
+    /// `config.steps_per_detent == 0`, and [`EncoderError::AlreadyInUse`] if
+    /// another [`InterruptEncoder`] or [`QuadratureEncoder`] is alive.
+    ///
+    /// # Panics
+    ///
+    /// Never panics: `steps_per_detent == 0` is rejected before
+    /// [`QuadratureDecoder::new`] (which would panic on it) is called.
+    pub fn new_with_config(
+        pin_a: impl InputPin + 'd,
+        pin_b: impl InputPin + 'd,
+        button: impl InputPin + 'd,
+        config: EncoderConfig,
+    ) -> Result<Self, EncoderError> {
+        // Build the quadrature half first, so a failure (including
+        // `AlreadyInUse`) precedes any touch of the button pin.
+        let quad = QuadratureEncoder::new_with_config(pin_a, pin_b, config)?;
+
+        let input_config = InputConfig::default().with_pull(Pull::Up);
+        let button = Input::new(button, input_config);
+        let button_pressed = button.is_low();
+
+        Ok(Self {
+            quad,
+            button,
+            button_sm: ButtonDecoder::new(
+                button_pressed,
+                config.debounce_ms,
+                config.long_press_ms,
+                config.double_click_ms,
+            ),
+        })
+    }
+
+    /// Polls the button for debounce/click/long-press/double-click timing.
+    ///
+    /// Quadrature decoding happens in the interrupt; this method only reads
+    /// the button pin and ticks the internal [`ButtonDecoder`], without taking
+    /// any lock.
+    /// `now_ms` is a monotonic millisecond timestamp — pass the same clock
+    /// consistently across calls.
+    /// A gesture is only ever detected on a call to `update`.
+    pub fn update(&mut self, now_ms: u64) -> Option<ButtonEvent> {
+        let pressed = self.button.is_low();
+        self.button_sm.update(pressed, now_ms)
+    }
+
+    /// Returns the current encoder position.
+    #[must_use]
+    pub fn position(&self) -> i32 {
+        self.quad.position()
+    }
+
+    /// Overwrites the encoder position and clears the decoder's internal
+    /// accumulator.
+    pub fn set_position(&mut self, position: i32) {
+        self.quad.set_position(position);
+    }
+
+    /// Resets the encoder position to zero.
+    pub fn reset(&mut self) {
+        self.quad.reset();
+    }
+
+    /// Returns the current debounced (stable) button-pressed state.
+    #[must_use]
+    pub fn is_button_pressed(&self) -> bool {
+        self.button_sm.is_pressed()
+    }
+
+    /// Number of GPIO interrupts that carried an A/B edge since construction.
+    ///
+    /// **Diagnostic only** — it wraps (`u32`); take deltas with
+    /// `wrapping_sub`.
+    #[must_use]
+    pub fn isr_count(&self) -> u32 {
+        self.quad.isr_count()
+    }
+
+    /// Number of A/B level changes fed to the decoder since construction.
+    ///
+    /// **Diagnostic only** — it counts observed level changes, not detents;
+    /// edges that coincide between interrupts are not counted individually; it
+    /// wraps (`u32`).
+    #[must_use]
+    pub fn edge_count(&self) -> u32 {
+        self.quad.edge_count()
+    }
+
+    /// Number of samples that skipped a Gray-code state since construction.
+    ///
+    /// **Diagnostic only** — contact bounce can also add to it. It wraps
+    /// (`u32`); take deltas with `wrapping_sub`. See
+    /// [`QuadratureDecoder::skipped_count`].
+    #[must_use]
+    pub fn skipped_count(&self) -> u32 {
+        self.quad.skipped_count()
+    }
+
+    /// Current level of the A pin (diagnostics).
+    #[must_use]
+    pub fn pin_a_is_high(&self) -> bool {
+        self.quad.pin_a_is_high()
+    }
+
+    /// Current level of the B pin (diagnostics).
+    #[must_use]
+    pub fn pin_b_is_high(&self) -> bool {
+        self.quad.pin_b_is_high()
+    }
+}
+
 impl RotaryEncoder for InterruptEncoder<'_> {
     fn update(&mut self, now_ms: u64) -> Option<ButtonEvent> {
         InterruptEncoder::update(self, now_ms)
@@ -538,23 +687,5 @@ impl RotaryEncoder for InterruptEncoder<'_> {
 
     fn is_button_pressed(&self) -> bool {
         InterruptEncoder::is_button_pressed(self)
-    }
-}
-
-impl Drop for InterruptEncoder<'_> {
-    fn drop(&mut self) {
-        // Outside the critical section, for the same lock-order reason as in
-        // `new_with_config`.
-        self.pin_a.unlisten();
-        self.pin_b.unlisten();
-        self.pin_a.clear_interrupt();
-        self.pin_b.clear_interrupt();
-        // Zero the pin cells and free the slot in one critical section, so a
-        // `new` on another core cannot publish into the gap.
-        critical_section::with(|cs| {
-            PIN_A.store(0, Ordering::Release);
-            PIN_B.store(0, Ordering::Release);
-            SLOT.borrow_ref_mut(cs).take();
-        });
     }
 }

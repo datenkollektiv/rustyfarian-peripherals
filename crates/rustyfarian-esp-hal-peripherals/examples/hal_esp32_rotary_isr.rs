@@ -55,7 +55,7 @@ use esp_hal::handler;
 use esp_hal::interrupt::Priority;
 use esp_hal::timer::timg::TimerGroup;
 use esp_println::println;
-use rustyfarian_esp_hal_peripherals::rotary::{self, ButtonEvent, InterruptEncoder};
+use rustyfarian_esp_hal_peripherals::rotary::{self, InterruptEncoder};
 
 /// Poll interval; also bounds the latency of click / long-press events.
 const POLL_MS: u64 = 1;
@@ -83,19 +83,17 @@ async fn main(_spawner: Spawner) -> ! {
     let mut io = Io::new(peripherals.IO_MUX);
     io.set_interrupt_handler(gpio_handler);
 
-    let mut encoder = match InterruptEncoder::new(
+    let mut encoder = InterruptEncoder::new(
         peripherals.GPIO32, // A / CLK
         peripherals.GPIO33, // B / DT
         peripherals.GPIO27, // Button / SW
-    ) {
-        Ok(encoder) => encoder,
-        Err(e) => {
-            println!("Encoder init failed: {}", e);
-            loop {
-                core::hint::spin_loop();
-            }
+    )
+    .unwrap_or_else(|e| {
+        println!("Encoder init failed: {}", e);
+        loop {
+            core::hint::spin_loop();
         }
-    };
+    });
     println!("encoder ready (A=GPIO32 B=GPIO33 BTN=GPIO27)");
 
     let mut last_pos = encoder.position();
@@ -103,13 +101,7 @@ async fn main(_spawner: Spawner) -> ! {
     loop {
         let now_ms = Instant::now().as_millis();
         if let Some(event) = encoder.update(now_ms) {
-            match event {
-                ButtonEvent::Press => println!("button: Press"),
-                ButtonEvent::Release => println!("button: Release"),
-                ButtonEvent::Click => println!("button: Click"),
-                ButtonEvent::DoubleClick => println!("button: DoubleClick"),
-                ButtonEvent::LongPress => println!("button: LongPress"),
-            }
+            println!("button: {:?}", event);
         }
 
         let pos = encoder.position();

@@ -273,6 +273,10 @@ name = "hal_c3_rotary_isr"
 required-features = ["esp32c3", "rt", "unstable", "embassy"]
 
 [[example]]
+name = "hal_c3_quadrature"
+required-features = ["esp32c3", "rt", "unstable", "embassy"]
+
+[[example]]
 name = "hal_c6_rotary_isr"
 required-features = ["esp32c6", "rt", "unstable", "embassy"]
 

@@ -48,15 +48,8 @@ use anyhow::Context;
 use esp_idf_hal::peripherals::Peripherals;
 use esp_idf_svc::log::EspLogger;
 use log::info;
-use rustyfarian_esp_idf_peripherals::rotary::{ButtonEvent, Encoder};
-
-/// Uptime in milliseconds from the ESP-IDF high-resolution timer.
-fn now_millis() -> u64 {
-    // SAFETY: FFI read of the esp_timer subsystem, which the ESP-IDF runtime
-    // initializes before `main` and keeps alive for the program's lifetime.
-    let micros = unsafe { esp_idf_svc::sys::esp_timer_get_time() };
-    (micros / 1000).max(0) as u64
-}
+use rustyfarian_esp_idf_peripherals::rotary::Encoder;
+use std::time::Instant;
 
 fn main() -> anyhow::Result<()> {
     esp_idf_svc::sys::link_patches();
@@ -66,6 +59,9 @@ fn main() -> anyhow::Result<()> {
 
     let peripherals = Peripherals::take()?;
 
+    // Taken before the encoder is built so `now` approximates uptime, as the
+    // previous `esp_timer_get_time` clock did.
+    let start = Instant::now();
     let mut encoder = Encoder::new(
         peripherals.pins.gpio45, // A / CLK
         peripherals.pins.gpio42, // B / DT
@@ -77,15 +73,10 @@ fn main() -> anyhow::Result<()> {
     let mut last_pos = encoder.position();
 
     loop {
-        let now = now_millis();
+        // as_millis() returns u128; safe to truncate — u64 overflows after ~585M years.
+        let now = start.elapsed().as_millis() as u64;
         if let Some(event) = encoder.update(now) {
-            match event {
-                ButtonEvent::Press => info!("button: Press"),
-                ButtonEvent::Release => info!("button: Release"),
-                ButtonEvent::Click => info!("button: Click"),
-                ButtonEvent::DoubleClick => info!("button: DoubleClick"),
-                ButtonEvent::LongPress => info!("button: LongPress"),
-            }
+            info!("button: {:?}", event);
         }
 
         let pos = encoder.position();
