@@ -1,0 +1,19 @@
+# Onboard LED of the C3 SuperMini (GPIO 8, active low), `tamer::led::Blinker` over `Led`, both tiers.
+# Prints `LED on` / `LED off` every 500 ms; the bench cannot see the LED, so it judges the log only.
+# That the LED visibly blinks and stays dark at power-up is a manual item in release-plan.md.
+examples = ["hal_c3_blink", "idf_c3_blink"]
+
+[[step]]
+say = "Wait for the banner"
+expect = 'Blink ready: LED=GPIO8 active-low, 500 ms on / 500 ms off'
+reject = 'PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 15
+optional = true
+arm = false
+
+[[step]]
+say = "Leave the board alone: the LED toggles on, off, on"
+expect = ['LED on', 'LED off', 'LED on']
+reject = 'PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 15
+arm = false

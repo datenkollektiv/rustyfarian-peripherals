@@ -10,6 +10,13 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 ## [Unreleased]
 
 ### Added
+- `tamer::polarity::Polarity`, now the one polarity type; `tamer::presence::Polarity`, `tamer::Polarity` and the prelude re-export it, so existing paths keep working. New `Polarity::level` (the output-side inverse of `map`), `Polarity::is_active` and `Polarity::is_active_low`.
+- `tamer::button::ButtonConfig` (also `tamer::ButtonConfig` and in the prelude): `#[non_exhaustive]` button timing, millisecond `Default` of 15 / 1000 / 300.
+- `tamer::led::Led` (behind `hal`): a plain on/off LED over any `embedded-hal` `OutputPin`; `new` drives off, state changes only after a successful pin write, plus `set`, `set_state` and `release`.
+- `tamer::led::Blinker`: a pure repeating on/off schedule in caller-chosen ticks that emits `KeyState`, so one app line drives a `Led` or any other keyed output; `KeyState::is_on`.
+- `led::OutputLed<'d>` in both tiers, the alias `output_led` returns, and an opt-in `button` feature with a tier `button` module: `InputButton<'d>`, `input_button(pin, pull, polarity)` with the default timing, `input_button_with(pin, pull, polarity, config)` taking a `tamer::button::ButtonConfig` (15 / 1000 / 300 ms default), and re-exports of `Pull`, `Polarity` and every `tamer::button` item ([ADR-017](docs/adr/017-tier-helper-aliases.md)).
+- Opt-in `led` feature and `led::output_led` in both tier crates, building the pin already at its off level (esp-idf writes the off level into the output latch before `PinDriver::output`, which would otherwise light an active-low LED briefly).
+- Examples `hal_c3_blink` and `idf_c3_blink` now blink the C3 SuperMini onboard LED (GPIO 8, active low) through `Blinker` and `Led` with an identical loop, and the bench check `c3/blink`; written and link-checked, not yet run on hardware.
 - Examples `{hal,idf}_c3_ds3231` and `{hal,idf}_c3_bh1750` and experimental bench checks `c3/ds3231` and `c3/bh1750` for the experimental `tamer::ds3231` and `tamer::bh1750`; written and link-checked, not yet run on hardware.
 - `rustyfarian-esp-idf-peripherals`: `rotary::EncoderConfig::iram_isr` (default `false`) installs the GPIO ISR service with `ESP_INTR_FLAG_IRAM`, so quadrature edges are serviced while the flash cache is off; the flag is process-global, so every GPIO handler in the firmware must be IRAM-safe.
 - `rustyfarian-esp-idf-peripherals`: `rotary::EncoderError::IsrServiceAlreadyInstalled`, returned when `iram_isr` is set and the GPIO ISR service already exists without an IRAM install by this crate.
@@ -23,6 +30,7 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 - `just test-ds3231` and `just test-bh1750`, both part of `just verify` and `just ci-test`.
 
 ### Changed
+- The eight B3F examples (`hal_*_b3f`, `idf_*_b3f`) use the tier `button::input_button` helper (default `ButtonConfig` timing) instead of a raw pin and `EdgeDetector`, require the `button` feature, and print `click`, `double click` and `long press` besides `pressed` / `released`; a button held at boot no longer prints a spurious first edge.
 - `rustyfarian-esp-idf-peripherals`: in a build at `opt-level = 0` or with debug assertions, `rotary::Encoder::new` fails with `EncoderError::IramIsrUnoptimisedBuild` when the GPIO ISR service already exists, so such a build supports one encoder, created before any other GPIO interrupt user; build this crate with `opt-level` 1 or more and `debug-assertions = false` (a per-package profile override is enough) or with `--release` to lift the limit.
 - `rustyfarian-esp-idf-peripherals`: the ISR context is allocated with `heap_caps_malloc(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)` in both modes, so it cannot land in PSRAM; an allocation failure returns `EncoderError::NoInternalMemory`.
 - `rustyfarian-esp-idf-peripherals`: the encoder ISR is placed in IRAM (`.iram1.rustyfarian_rotary_isr`) in both modes, so a default-mode encoder is expected to also survive a service installed with the IRAM flag (release builds only; not validated on hardware).

@@ -15,4 +15,5 @@ Name files `feature-name-vN.md` and start from [`template.md`](template.md).
 | [DS3231 real-time clock](ds3231-v1.md) | experimental; host-tested, hardware unverified |
 | [BH1750 ambient-light sensor](bh1750-v1.md) | experimental; host-tested, hardware unverified |
 | [IRAM-safe ISR](iram-safe-isr-v1.md) | implemented (opt-in); bench validation pending |
-| [GPIO LED](led-v1.md) | designed; Kiteduino request, not started |
+| [GPIO LED](led-v1.md) | implemented; host-tested, examples link-checked, hardware unverified; ships with the next `tamer` line |
+| [Tier helper aliases](tier-aliases-v1.md) | implemented; host gates and example link-checks only, hardware unverified; ships with the next tier release |

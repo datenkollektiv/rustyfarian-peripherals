@@ -112,6 +112,10 @@
 //!   `count` steps of `interval_ticks` each, reported as `Step` events and,
 //!   in `Once` mode, one `Finished`, or repeated forever in `Loop` mode,
 //!   on a caller-driven tick clock; it only says when, never what a step does.
+//! - [`polarity`] — [`Polarity`], the raw-level to logical-state mapping shared
+//!   by inputs ([`presence`]) and outputs ([`led`]).
+//! - [`led`] — a polarity-aware GPIO [`Led`] (`hal`) and a pure repeating
+//!   [`Blinker`] that emits [`KeyState`] on a caller-driven tick clock.
 //! - [`touch`] — touch event detection: raw `Down`/`Move`/`Up` contact edges
 //!   plus derived `Tap`/`LongPress`/`Swipe` gestures from per-frame
 //!   `Option<TouchPoint>` samples; chip-agnostic, works on controllers
@@ -197,6 +201,14 @@ pub use smoothing::{EmaFilter, SignedSlidingAverage, SlidingAverage};
 /// reads an `embedded-hal` `InputPin` directly.
 pub mod presence;
 
+/// Polarity — [`Polarity`](polarity::Polarity), how a raw GPIO level maps to a
+/// logical active state, for inputs ([`map`](polarity::Polarity::map)) and
+/// outputs ([`level`](polarity::Polarity::level)).
+///
+/// Also reachable as [`presence::Polarity`], [`led::Polarity`] and
+/// [`prelude::Polarity`].
+pub mod polarity;
+
 /// Transition-burst detection — [`BurstDetector`](burst::BurstDetector) and
 /// [`BurstEvent`](burst::BurstEvent).
 pub mod burst;
@@ -241,7 +253,7 @@ pub use rotary::QuadratureInput;
 /// Enable the `hal` feature to get the `ButtonInput` adapter that reads an
 /// `embedded-hal` `InputPin` (active-low or active-high) directly.
 pub mod button;
-pub use button::{ButtonDecoder, ButtonEvent};
+pub use button::{ButtonConfig, ButtonDecoder, ButtonEvent};
 
 #[cfg(feature = "hal")]
 pub use button::ButtonInput;
@@ -418,6 +430,20 @@ pub use morse::{KeyState, MorseEvent, MorseKeyer, MorseMode};
 pub mod staged;
 pub use staged::{Stage, StagedEvent, StagedMode, StagedTimer};
 
+/// GPIO LED and blinker — [`Led`](led::Led) (`hal`) and the pure
+/// [`Blinker`](led::Blinker).
+///
+/// `Led` owns an `embedded-hal` `OutputPin` and applies a [`Polarity`] so the
+/// caller thinks in on/off.
+/// `Blinker` is a pin-free repeating on/off schedule on a caller-driven tick
+/// clock that emits [`KeyState`], so one application line can drive a `Led` or
+/// any other [`KeyState`] sink.
+pub mod led;
+pub use led::Blinker;
+
+#[cfg(feature = "hal")]
+pub use led::Led;
+
 /// Touch-panel event detection — [`TouchTracker`](touch::TouchTracker),
 /// [`TouchEvent`](touch::TouchEvent), [`TouchPoint`](touch::TouchPoint), and
 /// [`SwipeDirection`](touch::SwipeDirection).
@@ -466,11 +492,12 @@ pub mod prelude {
         MockAnalogRead,
     };
     pub use crate::burst::{BurstDetector, BurstEvent};
-    pub use crate::button::{ButtonDecoder, ButtonEvent};
+    pub use crate::button::{ButtonConfig, ButtonDecoder, ButtonEvent};
     pub use crate::debounce::{Debouncer, Edge, EdgeDetector};
     pub use crate::hall::{HallCalibrationError, HallSensor, Pole};
     pub use crate::hotplug::{Hotplug, Transition};
     pub use crate::latch::OnceLatch;
+    pub use crate::led::Blinker;
     pub use crate::morse::{MorseKeyer, MorseMode};
     pub use crate::mpu6050::{AccelCalibration, RawReading};
     pub use crate::presence::{
@@ -511,6 +538,8 @@ pub mod prelude {
         FrameAssembler, MockPulseSink, MockPulseSource, NecFrame, PulseBuf, PulseCodec, PulseSink,
         PulseSource,
     };
+    #[cfg(feature = "hal")]
+    pub use crate::led::Led;
     #[cfg(feature = "hal")]
     pub use crate::mock::{MockI2c, MockInputPin, MockOutputPin, NoopDelay};
     #[cfg(feature = "hal")]

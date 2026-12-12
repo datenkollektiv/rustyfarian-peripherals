@@ -23,13 +23,16 @@
 Four workspace members under `crates/`:
 
 - `tamer` (`no_std`): pure logic behind traits with `Noop*` mocks.
-- `tamer` modules: `debounce`, `presence`, `rotary`, `button`, `analog`, `range_map`, `smoothing`, `hall`, `tilt`, `mpu6050`, `bme680`, `sht3x`, `hx711`, `ds3231`, `bh1750`, `tone`, `morse`, `staged`, `touch`, `hotplug`.
+- `tamer` modules: `debounce`, `presence`, `rotary`, `button`, `analog`, `range_map`, `smoothing`, `hall`, `tilt`, `mpu6050`, `bme680`, `sht3x`, `hx711`, `ds3231`, `bh1750`, `tone`, `morse`, `staged`, `touch`, `hotplug`, `polarity`, `led`.
 - `signwriter` (`no_std`): graphics-side driver for 128x64 I2C OLEDs (SSD1306 and SH1106) behind `embedded-graphics` `DrawTarget`.
 - `signwriter` hot-plugs through `tamer::hotplug`; see [ADR-013](docs/adr/013-signwriter.md).
 - `rustyfarian-esp-hal-peripherals` (`no_std`): bare-metal esp-hal drivers plus device examples.
 - It ships async `rotary::Encoder` (edge futures; `embassy` feature for examples) and re-exports `tamer`.
 - `rustyfarian-esp-idf-peripherals` (`std`, ESP-IDF): ESP-IDF drivers.
 - It ships `rotary::Encoder` (interrupt-driven, persistent raw-FFI) and re-exports `tamer`.
+- Both tiers have an opt-in `led` feature that enables `tamer/hal` and ships `led::output_led`, which builds the LED pin already at its off level.
+- Both tiers have an opt-in `button` feature that enables `tamer/hal` and ships `button::input_button`, which sets the pull and seeds the decoder from the pin.
+- A tier helper that returns a pin-generic `tamer` type returns a public alias named after the helper (`output_led` returns `OutputLed<'d>`, `input_button` returns `InputButton<'d>`) in the helper's module in both tiers ([ADR-017](docs/adr/017-tier-helper-aliases.md)).
 - Both tiers have an opt-in `hx711` feature that enables `tamer/hx711` and ships the `hx711::MaskedSection` interrupt mask ([ADR-016](docs/adr/016-clocked-gpio-drivers-in-tamer.md)).
 
 The pure logic in `tamer` is the contract.

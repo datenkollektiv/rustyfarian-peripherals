@@ -21,6 +21,14 @@ name = "rustyfarian_esp_idf_peripherals"
 # `IsrCriticalSection` plus re-exports of the pure `tamer::hx711` items. Opt-in.
 hx711 = ["tamer/hx711"]
 
+# GPIO LED (`led` module): `output_led` plus re-exports of the pure `tamer::led`
+# items. Opt-in: pulls in `tamer/hal`.
+led = ["tamer/hal"]
+
+# GPIO button (`button` module): `input_button` sets the pull and seeds the decoder from
+# the pin, and re-exports the pure `tamer::button` items. Opt-in: pulls in `tamer/hal`.
+button = ["tamer/hal"]
+
 # ── Board profiles (ADR-014) ─────────────────────────────────────────────────
 #
 # At most one; compiled into the public `board` module. `scripts/lib.sh` adds the
@@ -70,18 +78,23 @@ name = "idf_c3_active_buzzer_morse"
 
 [[example]]
 name = "idf_c3_b3f"
+required-features = ["button"]
 
 [[example]]
 name = "idf_c6_b3f"
+required-features = ["button"]
 
 [[example]]
 name = "idf_esp32_b3f"
+required-features = ["button"]
 
 [[example]]
 name = "idf_s3_b3f"
+required-features = ["button"]
 
 [[example]]
 name = "idf_c3_blink"
+required-features = ["led"]
 
 [[example]]
 name = "idf_c3_bme680"
