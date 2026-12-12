@@ -18,6 +18,14 @@
 //! With the `hx711` feature, [`hx711`] adds [`hx711::MaskedSection`], the
 //! `critical_section` interrupt mask for the `tamer::hx711` load-cell driver.
 //!
+//! With the `led` feature, [`led`] adds [`led::output_led`], which builds a
+//! [`led::Led`] on an esp-hal `Output` already at its off level.
+//!
+//! With the `button` feature, [`button`] adds [`button::input_button`] and
+//! [`button::input_button_with`], which build a
+//! [`button::InputButton`] with the pull set and the decoder seeded from the
+//! pin.
+//!
 //! With a `board-*` feature, the `board` module names the board's I2C pins
 //! and bus power (ADR-014).
 //!
@@ -45,10 +53,14 @@ pub mod analog;
     feature = "board-feather-v2"
 ))]
 pub mod board;
+#[cfg(feature = "button")]
+pub mod button;
 #[cfg(feature = "hx711")]
 pub mod hx711;
 #[cfg(feature = "ir")]
 pub mod ir;
+#[cfg(feature = "led")]
+pub mod led;
 pub mod rotary;
 
 // Compile-time guard: fails to build if the concrete type stops implementing
@@ -111,6 +123,44 @@ const _: fn() = || {
     assert_mask::<hx711::MaskedSection>();
     let _: core::marker::PhantomData<tamer::hx711::NoopInterruptMask> =
         core::marker::PhantomData::<hx711::NoopInterruptMask>;
+};
+
+// Conformance guard: the local `led` module shadows the glob re-export, so an
+// esp-hal `Output` must be a valid `Led` pin and the re-exports must be the
+// tamer items.
+#[cfg(feature = "led")]
+const _: fn() = || {
+    fn assert_pin<P: embedded_hal::digital::OutputPin>() {}
+    assert_pin::<esp_hal::gpio::Output<'static>>();
+    let _: core::marker::PhantomData<tamer::led::Blinker> =
+        core::marker::PhantomData::<led::Blinker>;
+    let _: core::marker::PhantomData<tamer::polarity::Polarity> =
+        core::marker::PhantomData::<led::Polarity>;
+};
+
+// Conformance guard: the local `button` module shadows the glob re-export, so
+// the alias must be the tamer adapter over the tier's input pin and the
+// re-exports must be the tamer items.
+#[cfg(feature = "button")]
+const _: fn() = || {
+    let _: core::marker::PhantomData<tamer::button::ButtonInput<esp_hal::gpio::Input<'static>>> =
+        core::marker::PhantomData::<button::InputButton<'static>>;
+    let _: core::marker::PhantomData<tamer::button::ButtonEvent> =
+        core::marker::PhantomData::<button::ButtonEvent>;
+    let _: core::marker::PhantomData<tamer::button::ButtonConfig> =
+        core::marker::PhantomData::<button::ButtonConfig>;
+    let _: fn(esp_hal::peripherals::GPIO0<'static>) -> button::InputButton<'static> =
+        |pin| button::input_button(pin, button::Pull::Up, button::Polarity::ActiveLow);
+    let _: fn(esp_hal::peripherals::GPIO0<'static>) -> button::InputButton<'static> = |pin| {
+        button::input_button_with(
+            pin,
+            button::Pull::Up,
+            button::Polarity::ActiveLow,
+            button::ButtonConfig::default(),
+        )
+    };
+    let _: core::marker::PhantomData<tamer::polarity::Polarity> =
+        core::marker::PhantomData::<button::Polarity>;
 };
 
 #[doc(inline)]

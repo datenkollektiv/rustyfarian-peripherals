@@ -85,36 +85,7 @@ impl core::ops::Not for Presence {
     }
 }
 
-/// How a raw boolean GPIO signal maps to physical presence.
-///
-/// Different sensor types output opposite logic levels for the same physical
-/// state.
-/// `Polarity` bridges that gap by mapping raw readings to semantic
-/// [`Presence`] values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Polarity {
-    /// `true` (high) means present.
-    ActiveHigh,
-    /// `false` (low) means present.
-    ActiveLow,
-}
-
-impl Polarity {
-    /// Maps a raw boolean reading to a [`Presence`] state.
-    #[must_use]
-    pub const fn map(self, raw: bool) -> Presence {
-        let present = match self {
-            Polarity::ActiveHigh => raw,
-            Polarity::ActiveLow => !raw,
-        };
-
-        if present {
-            Presence::Present
-        } else {
-            Presence::Absent
-        }
-    }
-}
+pub use crate::polarity::Polarity;
 
 /// Polarity-aware debounced presence detector for digital sensors.
 ///

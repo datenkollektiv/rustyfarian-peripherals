@@ -69,6 +69,54 @@
 
 use crate::debounce::{Edge, EdgeDetector};
 
+/// Timing configuration for a [`ButtonDecoder`].
+///
+/// Each field is in caller ticks and has the same meaning as the matching
+/// argument of [`ButtonDecoder::new`]: [`debounce`](Self::debounce) is the
+/// debounce window, [`long_press`](Self::long_press) the minimum continuous
+/// hold for a [`LongPress`](ButtonEvent::LongPress), and
+/// [`double_click`](Self::double_click) the window between two releases for a
+/// [`DoubleClick`](ButtonEvent::DoubleClick).
+///
+/// The [`Default`] values (15, 1000, 300) are **milliseconds** and assume a
+/// millisecond clock; with any other tick unit, set the fields explicitly.
+///
+/// The struct is `#[non_exhaustive]`, so it cannot be built with a struct
+/// literal outside `tamer`. Tune it by mutating a default:
+///
+/// ```
+/// use tamer::button::ButtonConfig;
+///
+/// let mut c = ButtonConfig::default();
+/// c.long_press = 2000;
+/// assert_eq!(c.debounce, 15);
+/// assert_eq!(c.long_press, 2000);
+/// assert_eq!(c.double_click, 300);
+/// ```
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ButtonConfig {
+    /// Debounce window, in caller ticks (see [`ButtonDecoder::new`]).
+    pub debounce: u64,
+    /// Minimum continuous hold for a long press, in caller ticks (see
+    /// [`ButtonDecoder::new`]).
+    pub long_press: u64,
+    /// Double-click window, in caller ticks (see [`ButtonDecoder::new`]).
+    pub double_click: u64,
+}
+
+impl Default for ButtonConfig {
+    /// 15 ms debounce, 1000 ms long press, 300 ms double-click window, for a
+    /// millisecond clock.
+    fn default() -> Self {
+        Self {
+            debounce: 15,
+            long_press: 1000,
+            double_click: 300,
+        }
+    }
+}
+
 /// A semantic button event emitted by [`ButtonDecoder::update`].
 ///
 /// [`Press`](Self::Press) and [`Release`](Self::Release) are raw debounced edges
@@ -404,6 +452,14 @@ mod tests {
     // debounce = 5, long-press = 1000, double-click = 300 (caller ticks).
     fn btn() -> ButtonDecoder {
         ButtonDecoder::new(false, 5, 1000, 300)
+    }
+
+    #[test]
+    fn button_config_default_values() {
+        let c = ButtonConfig::default();
+        assert_eq!(c.debounce, 15);
+        assert_eq!(c.long_press, 1000);
+        assert_eq!(c.double_click, 300);
     }
 
     #[test]

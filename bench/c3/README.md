@@ -11,7 +11,7 @@ The pogo set and the button pin follow [ADR-015](../../docs/adr/015-pogo-ports.m
 | I2C pogo (GND, 3V3, SDA, SCL) | 6 / 7 | 4.7 kΩ pull-ups; OLED, MPU6050, BME680, SHT3x, DS3231, BH1750 |
 | HX711 on the I2C pogo (GND, 3V3, DT, SCK) | 6 / 7 | DT on GPIO 6, SCK on GPIO 7, not I2C; 3V3 supply; experimental |
 | Passive piezo via NPN | 10 | LEDC tone |
-| LED, active-low | 8 | not fitted yet |
+| LED, active-low | 8 | onboard LED, always present; `blink` |
 
 - The button, the 3V3 pogo and the I2C pogo are wired at once; the rig reaches one at a time.
 - I2C addresses: OLED 0x3C, MPU6050 0x68, BME680 0x76, SHT3x 0x44, DS3231 0x68 (as the MPU6050: one at a time), BH1750 0x23.
@@ -20,6 +20,6 @@ The pogo set and the button pin follow [ADR-015](../../docs/adr/015-pogo-ports.m
 - The EC11 sits on the second C3 rig, [`c3-rotary`](../c3-rotary/README.md), because its B input would take GPIO 1, the 5V pogo.
 - With both C3 rigs attached, pass `--port` to `just bench` (see [bench/README.md](../README.md)).
 
-Checks: `b3f`, `buzzer`, `hall-linear`, `poti`, `oled`, `mpu6050`, `rig`, `sht3x`, `ir-rx`; `bme680`, `bme680-async`, `hx711`, `ds3231` and `bh1750` are experimental.
+Checks: `b3f`, `buzzer`, `hall-linear`, `poti`, `oled`, `mpu6050`, `rig`, `sht3x`, `blink`, `ir-rx`; `bme680`, `bme680-async`, `hx711`, `ds3231` and `bh1750` are experimental.
 
 - `ir-rx` needs a NEC source: a C6 running `hal_c6_ir_tx` with its emitter about 1 m away ([IR codec](../../docs/features/ir-codec-v1.md)); flash it first and pass `--port` for the C3.

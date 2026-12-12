@@ -1,9 +1,15 @@
 //! ESP32 — B3F Tactile Push Button (ESP-IDF / std)
 //!
 //! ESP-IDF (`std`) counterpart to `hal_esp32_b3f`.
-//! Reads a B3F-style momentary tactile push button through an internal pull-up,
-//! debounces it with [`EdgeDetector`], and logs press / release events plus a
-//! running press count via `log::info!`.
+//! Reads a B3F-style momentary tactile push button through an internal pull-up
+//! with the tier helper `button::input_button`, which debounces it and decodes
+//! gestures, and logs press / release / click / double click / long press events
+//! plus a running press count via `log::info!`.
+//! This exercises the tier `button::input_button` helper, with the
+//! `ButtonConfig::default()` timing (15 / 1000 / 300 ms), over the pure
+//! `tamer::button` logic.
+//! The five logged events are `pressed`, `released`, `click`, `double click` and
+//! `long press`.
 //!
 //! Output goes through [`EspLogger`](esp_idf_svc::log::EspLogger), not
 //! `println!`: bare `println!` writes to a buffered newlib stdout that never
@@ -46,15 +52,9 @@
 //! just flash idf_esp32_b3f
 //! ```
 
-use esp_idf_hal::{
-    delay::FreeRtos,
-    gpio::{PinDriver, Pull},
-    peripherals::Peripherals,
-};
+use esp_idf_hal::{delay::FreeRtos, peripherals::Peripherals};
+use rustyfarian_esp_idf_peripherals::button::{input_button, ButtonEvent, Polarity, Pull};
 use std::time::Instant;
-use tamer::debounce::{Edge, EdgeDetector};
-
-const DEBOUNCE_MS: u64 = 15;
 
 fn main() -> anyhow::Result<()> {
     esp_idf_hal::sys::link_patches();
@@ -63,10 +63,8 @@ fn main() -> anyhow::Result<()> {
     esp_idf_svc::log::EspLogger::initialize_default();
 
     let peripherals = Peripherals::take()?;
-    let button = PinDriver::input(peripherals.pins.gpio4, Pull::Up)?;
+    let mut button = input_button(peripherals.pins.gpio4, Pull::Up, Polarity::ActiveLow)?;
 
-    // Pull-up keeps the line HIGH at rest.
-    let mut edge = EdgeDetector::new(true, DEBOUNCE_MS);
     let mut press_count: u32 = 0;
     let start = Instant::now();
 
@@ -76,14 +74,16 @@ fn main() -> anyhow::Result<()> {
         // as_millis() returns u128; safe to truncate — u64 overflows after ~585M years.
         let now_ms = start.elapsed().as_millis() as u64;
 
-        match edge.update(button.is_high(), now_ms) {
-            Some(Edge::Falling) => {
+        let event = button.update(now_ms)?;
+        match event {
+            Some(ButtonEvent::Press) => {
                 press_count = press_count.wrapping_add(1);
                 log::info!("t={} ms  pressed  (count={})", now_ms, press_count);
             }
-            Some(Edge::Rising) => {
-                log::info!("t={} ms  released", now_ms);
-            }
+            Some(ButtonEvent::Release) => log::info!("t={} ms  released", now_ms),
+            Some(ButtonEvent::Click) => log::info!("t={} ms  click", now_ms),
+            Some(ButtonEvent::DoubleClick) => log::info!("t={} ms  double click", now_ms),
+            Some(ButtonEvent::LongPress) => log::info!("t={} ms  long press", now_ms),
             None => {}
         }
 

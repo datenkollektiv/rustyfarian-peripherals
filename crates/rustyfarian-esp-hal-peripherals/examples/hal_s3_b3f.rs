@@ -2,14 +2,18 @@
 //!
 //! Minimal example for a single B3F-style momentary tactile push button
 //! (e.g. Omron B3F-1000, 6×6 mm 4-leg through-hole).
-//! Reads the button through an internal pull-up, debounces it with
-//! [`EdgeDetector`], and prints press / release events plus a running press
-//! count via `esp-println` using its auto console transport.
+//! Reads the button through an internal pull-up with the tier helper
+//! `button::input_button`, which debounces it and decodes gestures, and prints
+//! press / release / click / double click / long press events plus a running
+//! press count via `esp-println` using its auto console transport.
 //! On C3/C6/S3 boards this follows the active USB Serial/JTAG monitor when
 //! present, and otherwise falls back to UART.
 //!
-//! This exercises the pure [`tamer::debounce`] logic over a real esp-hal pin
-//! (which implements `embedded_hal::digital::InputPin`).
+//! This exercises the tier `button::input_button` helper, with the
+//! `ButtonConfig::default()` timing (15 / 1000 / 300 ms), over the pure
+//! `tamer::button` logic on a real esp-hal pin.
+//! The five printed events are `pressed`, `released`, `click`, `double click`
+//! and `long press`.
 //!
 //! ## Components
 //!
@@ -53,16 +57,9 @@
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-use esp_hal::{
-    delay::Delay,
-    gpio::{Input, InputConfig, Pull},
-    main,
-    time::Instant,
-};
+use esp_hal::{delay::Delay, main, time::Instant};
 use esp_println::println;
-use tamer::debounce::{Edge, EdgeDetector};
-
-const DEBOUNCE_MS: u64 = 15;
+use rustyfarian_esp_hal_peripherals::button::{input_button, ButtonEvent, Polarity, Pull};
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
@@ -74,13 +71,8 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default());
 
-    let button = Input::new(
-        peripherals.GPIO41,
-        InputConfig::default().with_pull(Pull::Up),
-    );
+    let mut button = input_button(peripherals.GPIO41, Pull::Up, Polarity::ActiveLow);
 
-    // Pull-up keeps the line HIGH at rest.
-    let mut edge = EdgeDetector::new(true, DEBOUNCE_MS);
     let delay = Delay::new();
     let mut press_count: u32 = 0;
 
@@ -89,21 +81,21 @@ fn main() -> ! {
     loop {
         let now_ms: u64 = Instant::now().duration_since_epoch().as_millis();
 
-        match edge.update(button.is_high(), now_ms) {
-            Some(Edge::Falling) => {
-                // Active-low: falling edge = button pressed.
+        let Ok(event) = button.update(now_ms);
+        match event {
+            Some(ButtonEvent::Press) => {
                 press_count = press_count.wrapping_add(1);
                 println!("  t={} ms  pressed  (count={})", now_ms, press_count);
             }
-            Some(Edge::Rising) => {
-                // Active-low: rising edge = button released.
-                println!("  t={} ms  released", now_ms);
-            }
+            Some(ButtonEvent::Release) => println!("  t={} ms  released", now_ms),
+            Some(ButtonEvent::Click) => println!("  t={} ms  click", now_ms),
+            Some(ButtonEvent::DoubleClick) => println!("  t={} ms  double click", now_ms),
+            Some(ButtonEvent::LongPress) => println!("  t={} ms  long press", now_ms),
             None => {}
         }
 
         // Poll at 1 ms so the debouncer can observe the input remaining stable
-        // across the 15 ms debounce window (caller controls the clock).
+        // across the 15 ms default debounce window (caller controls the clock).
         delay.delay_millis(1u32);
     }
 }

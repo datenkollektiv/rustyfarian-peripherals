@@ -90,14 +90,14 @@ check-hal:
     echo "==> check-hal: ESP32-C3 ({{ hal_target }}, stable)"
     rustup target add {{ hal_target }}
     cargo check --target {{ hal_target }} \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711 \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711,led,button \
         -p rustyfarian-esp-hal-peripherals
     echo "==> check-hal: ESP32-S3 (xtensa-esp32s3-none-elf, esp toolchain)"
     # shellcheck source=./scripts/xtensa-toolchain.sh
     . "{{ justfile_directory() }}/scripts/xtensa-toolchain.sh"
     setup_xtensa_toolchain
     cargo +esp check -Zbuild-std=core,alloc --target xtensa-esp32s3-none-elf \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32s3,unstable,ir,hx711 \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32s3,unstable,ir,hx711,led,button \
         -p rustyfarian-esp-hal-peripherals
 
 # lint the esp-hal crate (lib + examples) for ESP32-C3 and ESP32-S3, denying warnings
@@ -108,17 +108,17 @@ clippy-hal:
     echo "==> clippy-hal: ESP32-C3 ({{ hal_target }}, stable)"
     rustup target add {{ hal_target }}
     cargo clippy --target {{ hal_target }} \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711 \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711,led,button \
         -p rustyfarian-esp-hal-peripherals -- -D warnings
     cargo clippy --target {{ hal_target }} \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,rt,ir,hx711 \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,rt,ir,hx711,led,button \
         -p rustyfarian-esp-hal-peripherals --lib --examples -- -D warnings
     echo "==> clippy-hal: ESP32-S3 (xtensa-esp32s3-none-elf, esp toolchain)"
     # shellcheck source=./scripts/xtensa-toolchain.sh
     . "{{ justfile_directory() }}/scripts/xtensa-toolchain.sh"
     setup_xtensa_toolchain
     cargo +esp clippy -Zbuild-std=core,alloc --target xtensa-esp32s3-none-elf \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32s3,unstable,rt,embassy,ir,hx711 \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32s3,unstable,rt,embassy,ir,hx711,led,button \
         -p rustyfarian-esp-hal-peripherals --lib --examples -- -D warnings
 
 # build the esp-hal crate's rustdoc for ESP32-C3 (the docs.rs target), denying warnings
@@ -126,13 +126,13 @@ clippy-hal:
 doc-hal:
     rustup target add {{ hal_target }}
     RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --target {{ hal_target }} \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711 \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711,led,button \
         -p rustyfarian-esp-hal-peripherals
 
 # check the ESP-IDF (std) crate for the ESP32-C3 device target (requires the ESP toolchain)
 [group('build')]
 check-idf:
-    MCU=esp32c3 cargo +esp check -p rustyfarian-esp-idf-peripherals --target {{ idf_target }} --features hx711 \
+    MCU=esp32c3 cargo +esp check -p rustyfarian-esp-idf-peripherals --target {{ idf_target }} --features hx711,led,button \
         --target-dir {{ idf_dir }}
 
 # --- Chip matrix ----------------------------------------------------------

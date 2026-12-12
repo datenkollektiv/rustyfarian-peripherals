@@ -303,6 +303,21 @@ pub enum KeyState {
     On,
 }
 
+impl KeyState {
+    /// Returns `true` if the state is [`On`](KeyState::On).
+    ///
+    /// ```
+    /// use tamer::morse::KeyState;
+    ///
+    /// assert!(KeyState::On.is_on());
+    /// assert!(!KeyState::Off.is_on());
+    /// ```
+    #[must_use]
+    pub const fn is_on(self) -> bool {
+        matches!(self, KeyState::On)
+    }
+}
+
 /// How a [`MorseKeyer`] behaves once it reaches the end of its message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MorseMode {
@@ -698,6 +713,14 @@ impl<'msg> MorseKeyer<'msg> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn key_state_is_on() {
+        const ON: bool = KeyState::On.is_on();
+        const OFF: bool = KeyState::Off.is_on();
+        assert!(ON);
+        assert!(!OFF);
+    }
+
     use super::*;
 
     // --- code_for ---

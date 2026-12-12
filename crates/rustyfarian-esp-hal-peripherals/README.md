@@ -41,7 +41,7 @@ Contract:
 - The `Encoder` itself is executor-agnostic and depends only on `esp-hal`.
 - The `embassy` feature (`esp-rtos` + Embassy) exists only for the example runtime.
 - Firmware without an async executor can use `InterruptEncoder`, or `tamer`'s polled adapters (`tamer::rotary::QuadratureInput`, `tamer::button::ButtonDecoder`).
-- Earlier examples like [`hal_c3_b3f`](examples/hal_c3_b3f.rs) still debounce a B3F button on ESP32-C3 using `tamer::debounce::EdgeDetector`.
+- Earlier examples like [`hal_c3_b3f`](examples/hal_c3_b3f.rs) debounce and decode a B3F button on ESP32-C3 through `button::input_button`.
 - Check it all with `just check-hal`; hardware examples run with `just run`.
 
 ## License

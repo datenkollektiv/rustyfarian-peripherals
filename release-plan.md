@@ -63,6 +63,7 @@ A gate passes when `--unattended` and `--attended` both pass on one commit; a ch
 | `c3/mpu6050` | open: idf attended | 2026-11-12 | d905622 | C3 SuperMini |
 | `c3/sht3x` | open | | | C3 SuperMini |
 | `c3/hx711` | open | | | C3 SuperMini |
+| `c3/blink` | open: scenario written, not run | | | C3 SuperMini |
 | `c3/ir-rx` | open: NEC source is `hal_c6_ir_tx` | | | |
 | `c3-rotary/rotary` | open | | | |
 | `s3/rotary-nvs` | open: IRAM-safe ISR under NVS writes | | | CrowPanel S3 |
@@ -91,6 +92,7 @@ Manual items without a scenario:
 
 - MPU6050 wrong address prints the AD0 hint (rebuild with `I2C_ADDR_ALT`).
 - `poti_led` on the C3 rig.
+- `hal_c3_blink` / `idf_c3_blink`: the onboard LED blinks at 1 Hz and stays dark at power-up (the bench cannot see the LED).
 - BME680 (deferred): `new_data` clear after drain, `ctrl_gas_0` / `meas_status_0` bits, a real register dump for the fixture.
 - Optional: `hal_c6_passive_buzzer_arpeggio` pitch (suspected an octave high).
 

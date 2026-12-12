@@ -1,5 +1,5 @@
 # b3f smoke: debounced GPIO 41 input (the knob's push button) + console, both tiers.
-# The examples print only `pressed` / `released`; knob rotation and long press are covered by rotary.toml.
+# The examples also print `click` / `double click` / `long press`; the scenarios judge only `pressed` / `released`, and rotary.toml covers knob rotation and long press.
 # No step waits for Enter: each shows its instruction and passes as soon as its lines arrive (60 s).
 examples = ["hal_s3_b3f", "idf_s3_b3f"]
 

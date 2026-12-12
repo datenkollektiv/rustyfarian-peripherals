@@ -34,19 +34,20 @@ Addressable LEDs stay out of scope: this does not settle the `ws2812` merge ques
 - The helper must keep C3 GPIO 8 high from the moment it becomes an output.
 
 ## Open Questions
-- [ ] Does esp-idf `PinDriver::output` drive low briefly before the helper sets the off level?
-- [ ] `Blinker` modes: repeating only, or also a one-shot "N blinks then stop" mode as `MorseMode`?
+- [x] Does esp-idf `PinDriver::output` drive low briefly before the helper sets the off level? Yes on esp-idf (it only switches the direction and leaves the latch at 0, so an active-low pin lights); the esp-idf helper writes the off level with `gpio_set_level` first. No on esp-hal: `Output::new` latches the level before enabling the driver.
+- [x] `Blinker` modes: repeating only in v1 (plus `stop`); a one-shot mode waits for a consumer, Kiteduino being the only one.
 - [ ] Which wave-listed `tamer` line ships it (crate-maintainer); Kiteduino waits on it.
 - [ ] Should pennant take `KeyState` directly? That adds a `tamer` dependency, so it is the `ws2812` merge question.
 - [ ] Tell rustyfarian-network its stale `ActiveLowLed` can go; their call.
 
 ## State
 - [x] Design approved
-- [ ] Core implementation (`Polarity` move, `Led`, `Blinker`)
-- [ ] Tier helpers and `{hal,idf}_c3_blink` examples
-- [ ] Tests passing (`just verify`)
-- [ ] Documentation updated (CHANGELOG, features index, ROADMAP)
+- [x] Core implementation (`Polarity` move, `Led`, `Blinker`)
+- [x] Tier helpers and `{hal,idf}_c3_blink` examples
+- [x] Tests passing (`just verify`)
+- [x] Documentation updated (CHANGELOG, features index, ROADMAP)
 - [ ] Released in a wave-listed `tamer` line
 
 ## Session Log
 - 2026-12-12 — Feature doc created via /feature dialog from the Kiteduino request
+- 2026-12-12 — Implemented: `tamer::polarity`, `tamer::led` (`Led`, `Blinker`), tier `led` features and `output_led`, `{hal,idf}_c3_blink`, bench check `c3/blink`; `just verify` green; hardware run pending
