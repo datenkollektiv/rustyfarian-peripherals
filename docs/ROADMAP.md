@@ -31,6 +31,7 @@ timeline
               : BH1750 examples and hardware validation — lift `bh1750` out of experimental (feature-doc)
               : IR hardware validation — `c3/ir-rx`, then the RMT carrier with a logic analyser, then close-out (feature-doc)
               : GPIO LED + Blinker — `tamer::led` and tier helpers for rustyfarian-kiteduino (feature-doc)
+              : Quadrature encoder — button-less interrupt `rotary::QuadratureEncoder` in both tiers for rustyfarian-kiteduino (feature-doc)
               : Temporary dependency holds — drop the `libc` and `esp-rom-sys` holds once upstream moves
 
     Mid term  : IRAM-safe encoder ISR — implemented as opt-in; bench validation under NVS / OTA writes pending (feature-doc)
@@ -90,6 +91,12 @@ See [Feature: BH1750 v1](features/bh1750-v1.md).
 **Goal:** ship `tamer::led::{Led, Polarity, Blinker}` and an `output_led` helper per tier in a wave-listed `tamer` line, so rustyfarian-kiteduino drops its local `lanternist::led`.
 One app drives the LED in both tiers; only pin construction and the time source differ.
 See [Feature: GPIO LED v1](features/led-v1.md).
+
+## Near term — Quadrature encoder
+
+**Goal:** ship `rotary::QuadratureEncoder<'d>`, an interrupt-driven A/B encoder without a button, with one constructor and method set in both tiers, so rustyfarian-kiteduino's button-less encoder stops losing fast turns to polling.
+The A/B code moves out of the hal `InterruptEncoder` and the idf `Encoder`, which wrap it with unchanged API; the C3 bench reruns both as the regression check.
+See [Feature: Quadrature encoder v1](features/quadrature-encoder-v1.md).
 
 ## Near term — IR hardware validation
 
