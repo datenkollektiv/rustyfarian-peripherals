@@ -54,7 +54,8 @@ esp-idf-hal = { workspace = true }
 # The `critical-section` feature makes esp-idf-svc supply the `critical-section`
 # 1.0 implementation, a FreeRTOS recursive mutex. It is task-context only and
 # NOT ISR-safe, so this crate no longer uses `critical_section` (the rotary ISR
-# uses esp-idf-hal's `interrupt::IsrCriticalSection`). The feature is kept so
+# is lock-free, on atomics; `hx711::MaskedSection` uses esp-idf-hal's
+# `interrupt::IsrCriticalSection`). The feature is kept so
 # downstream binaries that relied on this crate enabling the provider still
 # link (`cargo check` does not link; see project-lore).
 esp-idf-svc = { workspace = true, features = ["critical-section"] }
@@ -129,6 +130,9 @@ name = "idf_c3_reed"
 
 [[example]]
 name = "idf_c3_rotary"
+
+[[example]]
+name = "idf_c3_quadrature"
 
 [[example]]
 name = "idf_c6_rotary"

@@ -118,7 +118,7 @@ use esp_hal::gpio::{Input, InputConfig, InputPin, Pull};
 
 pub mod interrupt;
 
-pub use interrupt::{on_gpio_interrupt, InterruptEncoder};
+pub use interrupt::{on_gpio_interrupt, InterruptEncoder, QuadratureEncoder};
 
 use tamer::button::ButtonDecoder;
 pub use tamer::button::ButtonEvent;
@@ -135,9 +135,9 @@ pub enum EncoderError {
     /// `steps_per_detent` was `0`. [`tamer::rotary::QuadratureDecoder::new`]
     /// panics on this value, so it is rejected here before construction.
     InvalidConfig,
-    /// Another [`InterruptEncoder`] is already alive.
+    /// Another [`InterruptEncoder`] or [`QuadratureEncoder`] is already alive.
     ///
-    /// The interrupt-driven encoder keeps its decoder in a single static
+    /// The interrupt-driven encoders keep their decoder in a single static
     /// slot, so only one instance may exist at a time.
     AlreadyInUse,
 }

@@ -60,7 +60,8 @@
 //! # Status
 //!
 //! The first driver has landed: [`rotary::Encoder`], an interrupt-driven
-//! quadrature rotary encoder with a debounced push button, which implements
+//! quadrature rotary encoder with a debounced push button (built on the
+//! A/B-only [`rotary::QuadratureEncoder`]), which implements
 //! [`tamer::rotary::RotaryEncoder`] for tier-agnostic app code. Further drivers
 //! are added **downstream-driven**: when a consumer needs an input on
 //! ESP-IDF, implement a thin wrapper that delegates all decoding to `tamer`.
@@ -89,6 +90,27 @@ pub mod rotary;
 const _: () = {
     const fn assert_impl<E: tamer::rotary::RotaryEncoder>() {}
     assert_impl::<rotary::Encoder<'static>>();
+};
+
+// Conformance guard: pins the signatures of this tier's
+// `rotary::QuadratureEncoder` (the esp-hal tier pins the same set), and the glob
+// re-export of `tamer::rotary` still yields the tamer `QuadratureDecoder`.
+// Zero cost; never called.
+const _: fn() = || {
+    type Quad = rotary::QuadratureEncoder<'static>;
+    type A = esp_idf_hal::gpio::Gpio0<'static>;
+    type B = esp_idf_hal::gpio::Gpio1<'static>;
+    let _: fn(A, B) -> Result<Quad, rotary::EncoderError> = Quad::new;
+    let _: fn(&Quad) -> i32 = Quad::position;
+    let _: fn(&mut Quad, i32) = Quad::set_position;
+    let _: fn(&mut Quad) = Quad::reset;
+    let _: fn(&Quad) -> u32 = Quad::isr_count;
+    let _: fn(&Quad) -> u32 = Quad::edge_count;
+    let _: fn(&Quad) -> u32 = Quad::skipped_count;
+    let _: fn(&Quad) -> bool = Quad::pin_a_is_high;
+    let _: fn(&Quad) -> bool = Quad::pin_b_is_high;
+    let _: core::marker::PhantomData<tamer::rotary::QuadratureDecoder> =
+        core::marker::PhantomData::<rotary::QuadratureDecoder>;
 };
 
 // Conformance guard: pins what the `RotaryEncoder` trait does not enforce.

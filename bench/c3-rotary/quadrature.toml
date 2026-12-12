@@ -1,0 +1,44 @@
+# Quadrature encoder on A=GPIO0 B=GPIO1 with no button pin, both tiers (ADR-012).
+# Both examples print `quadrature ready (A=GPIO0 B=GPIO1)`, then `teardown ok` once the encoder is built, dropped and rebuilt at boot.
+# Both print `rotated CW|CCW position N (isr N, edges N, skipped N)` on each change; `edges`, `isr` and `skipped` are running totals.
+# Nothing else is fitted on this rig, so the button is not wired and no `button:` line is judged.
+# No step waits for Enter: each shows its instruction and passes as soon as its line arrives (60 s).
+examples = ["hal_c3_quadrature", "idf_c3_quadrature"]
+
+[[step]]
+say = "Wait for the banner"
+expect = 'quadrature ready \(A=GPIO0 B=GPIO1\)'
+timeout = 10
+optional = true
+arm = false
+
+[[step]]
+say = "Teardown: the encoder was built, dropped and rebuilt at boot"
+expect = 'teardown ok'
+reject = 'leaking the ISR context|PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 10
+arm = false
+
+[[step]]
+say = "Hands off: the firmware keeps running for 5 s"
+duration = 5
+reject = 'PANIC|panicked at|Guru Meditation|abort\(\) was called|WDT|ESP-ROM:|rst:0x'
+arm = false
+
+# Extra clockwise detents during the 2 s settle are fine; the next step turns back to 0.
+[[step]]
+say = "Turn the knob 3 detents clockwise, slowly, then hands off for 2 s"
+attended = true
+expect = ['rotated CW\b', 'rotated CW\b', 'rotated CW\b.*edges [1-9]\d*, skipped 0\)']
+reject = 'rotated CCW|skipped [1-9]|PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 60
+settle = 2
+arm = false
+
+[[step]]
+say = "Turn it back counter-clockwise to where you started (position 0)"
+attended = true
+expect = 'rotated CCW position 0 \(isr [1-9]\d*, edges [1-9]\d*, skipped 0\)'
+reject = 'rotated CW\b|skipped [1-9]|PANIC|panicked|Guru Meditation|abort\(\)|WDT'
+timeout = 60
+arm = false

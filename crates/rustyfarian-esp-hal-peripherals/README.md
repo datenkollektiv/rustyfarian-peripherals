@@ -24,6 +24,9 @@ It also ships `rustyfarian_esp_hal_peripherals::rotary::InterruptEncoder`:
 - The application installs the single esp-hal GPIO handler and calls `rotary::on_gpio_interrupt()` from it.
 - The [`hal_s3_rotary_isr`](examples/hal_s3_rotary_isr.rs) example shows the wiring, and the `rotary` module docs state the handler requirements.
 - Build it with `just build-example hal_s3_rotary_isr`.
+- `rotary::QuadratureEncoder` is the same ISR decoder without a button pin, for an encoder wired A/B only; `InterruptEncoder` is built on it.
+- The example [`hal_c3_quadrature`](examples/hal_c3_quadrature.rs) wires A to GPIO 0 and B to GPIO 1 on ESP32-C3, and builds, drops and rebuilds the encoder once at boot.
+- Build it with `just build-example hal_c3_quadrature`.
 
 With the opt-in `ir` feature it also ships `rustyfarian_esp_hal_peripherals::ir`:
 
@@ -35,7 +38,7 @@ With the opt-in `ir` feature it also ships `rustyfarian_esp_hal_peripherals::ir`
 Contract:
 
 - `Encoder` awaits rotation asynchronously.
-- `InterruptEncoder` decodes rotation in the GPIO interrupt.
+- `InterruptEncoder` and `QuadratureEncoder` decode rotation in the GPIO interrupt.
 - Button gestures are polled synchronously.
 - All decoding lives in `tamer`.
 - The `Encoder` itself is executor-agnostic and depends only on `esp-hal`.

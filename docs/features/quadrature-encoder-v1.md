@@ -35,17 +35,19 @@ The hal `InterruptEncoder` and the idf `Encoder` are recomposed on top of it, wi
 - No `unwrap` or `expect` in library paths.
 
 ## Open Questions
-- [ ] Do the examples also loop construct/drop to prove teardown (hal: the next `new` is `Ok`; idf: no leak log)?
+- [x] Do the examples also loop construct/drop to prove teardown? Answered: rebuild once at boot (user choice); the hal example prints `Encoder rebuild failed` on error, and the bench checks `teardown ok`.
 - [ ] Which release carries it, with the `led` aliases or later (maintainer's call)?
 
 ## State
 - [x] Design approved
-- [ ] `QuadratureEncoder` in both tiers; `InterruptEncoder` and `Encoder` recomposed
-- [ ] Guards in both `lib.rs`; `just verify`, `check-hal`, `clippy-hal`, `check-idf`, `check-isr-placement`
-- [ ] `{hal,idf}_c3_quadrature` on A=GPIO 0, B=GPIO 1 (ADR-012) and a `c3-rotary` bench check
+- [x] `QuadratureEncoder` in both tiers; `InterruptEncoder` and `Encoder` recomposed
+- [x] Guards in both `lib.rs`; `just verify`, `check-hal`, `clippy-hal`, `check-idf`, `check-isr-placement`
+- [x] `{hal,idf}_c3_quadrature` on A=GPIO 0, B=GPIO 1 (ADR-012)
+- [ ] `c3-rotary/quadrature` bench check (`bench/c3-rotary/quadrature.toml`)
 - [ ] Bench: new examples, then `hal_c3_rotary_isr`, `idf_c3_rotary`, `c3-rotary/rotary-nvs` as regression
-- [ ] Documentation (ADR-017, CHANGELOG, stale `IsrCriticalSection` comment in idf Cargo.toml)
+- [x] Documentation (ADR-017, CHANGELOG, stale `IsrCriticalSection` comment in idf Cargo.toml)
 
 ## Session Log
 - 2026-12-12 — Feature doc created via /feature from the Kiteduino request; code-reviewer checked the build and drop order, no blocker
 - 2026-12-12 — Updated: added to ROADMAP Near term; request archived
+- 2026-12-12 — Implemented both tiers, guards, the two examples and docs; host gates green, hardware and the bench checks open

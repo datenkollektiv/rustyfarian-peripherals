@@ -78,6 +78,20 @@ const _: fn() = || {
     type Tier = rotary::InterruptEncoder<'static>;
     let _: fn(&Tier) -> u32 = Tier::edge_count;
     let _: fn(&Tier) -> u32 = Tier::skipped_count;
+    // `QuadratureEncoder` is the A/B-only core; pin its constructor and methods.
+    type Quad = rotary::QuadratureEncoder<'static>;
+    let _: fn(
+        esp_hal::peripherals::GPIO0<'static>,
+        esp_hal::peripherals::GPIO1<'static>,
+    ) -> Result<Quad, rotary::EncoderError> = Quad::new;
+    let _: fn(&Quad) -> i32 = Quad::position;
+    let _: fn(&mut Quad, i32) = Quad::set_position;
+    let _: fn(&mut Quad) = Quad::reset;
+    let _: fn(&Quad) -> u32 = Quad::isr_count;
+    let _: fn(&Quad) -> u32 = Quad::edge_count;
+    let _: fn(&Quad) -> u32 = Quad::skipped_count;
+    let _: fn(&Quad) -> bool = Quad::pin_a_is_high;
+    let _: fn(&Quad) -> bool = Quad::pin_b_is_high;
     let _: core::marker::PhantomData<tamer::rotary::NoopRotaryEncoder> =
         core::marker::PhantomData::<crate::NoopRotaryEncoder>;
     fn same_trait<T: crate::RotaryEncoder>() {}
