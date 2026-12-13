@@ -18,3 +18,4 @@ Name files `feature-name-vN.md` and start from [`template.md`](template.md).
 | [GPIO LED](led-v1.md) | implemented; host-tested, examples link-checked, hardware unverified; ships with the next `tamer` line |
 | [Tier helper aliases](tier-aliases-v1.md) | implemented; host gates and example link-checks only, hardware unverified; ships with the next tier release |
 | [Quadrature encoder](quadrature-encoder-v1.md) | implemented; host gates and link checks, hardware unverified |
+| [RX8130CE real-time clock](rx8130-v1.md) | planned; design awaiting approval, hardware check by Kiteduino |
