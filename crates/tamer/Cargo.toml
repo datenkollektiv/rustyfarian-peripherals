@@ -55,6 +55,10 @@ hx711 = []
 # DS3231 code; adds no dependency. The I2C driver additionally needs `hal`
 # (ADR-009).
 ds3231 = []
+# `rx8130`: opt-in Epson RX8130CE real-time clock support (`tamer::rx8130`).
+# Kept optional so the default build carries no RX8130 code; adds no
+# dependency. The I2C driver additionally needs `hal` (ADR-009).
+rx8130 = []
 # `bh1750`: opt-in BH1750FVI ambient-light sensor support (`tamer::bh1750`):
 # opcodes and fixed-point lux conversion. Kept optional so the default build
 # carries no BH1750 code; adds no dependency. The I2C driver additionally

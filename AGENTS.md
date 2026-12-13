@@ -23,7 +23,7 @@
 Four workspace members under `crates/`:
 
 - `tamer` (`no_std`): pure logic behind traits with `Noop*` mocks.
-- `tamer` modules: `debounce`, `presence`, `rotary`, `button`, `analog`, `range_map`, `smoothing`, `hall`, `tilt`, `mpu6050`, `bme680`, `sht3x`, `hx711`, `ds3231`, `bh1750`, `tone`, `morse`, `staged`, `touch`, `hotplug`, `polarity`, `led`.
+- `tamer` modules: `debounce`, `presence`, `rotary`, `button`, `analog`, `range_map`, `smoothing`, `hall`, `tilt`, `mpu6050`, `bme680`, `sht3x`, `hx711`, `ds3231`, `calendar`, `rx8130`, `bh1750`, `tone`, `morse`, `staged`, `touch`, `hotplug`, `polarity`, `led`.
 - `signwriter` (`no_std`): graphics-side driver for 128x64 I2C OLEDs (SSD1306 and SH1106) behind `embedded-graphics` `DrawTarget`.
 - `signwriter` hot-plugs through `tamer::hotplug`; see [ADR-013](docs/adr/013-signwriter.md).
 - `rustyfarian-esp-hal-peripherals` (`no_std`): bare-metal esp-hal drivers plus device examples.
@@ -34,6 +34,9 @@ Four workspace members under `crates/`:
 - Both tiers have an opt-in `button` feature that enables `tamer/hal` and ships `button::input_button`, which sets the pull and seeds the decoder from the pin.
 - A tier helper that returns a pin-generic `tamer` type returns a public alias named after the helper (`output_led` returns `OutputLed<'d>`, `input_button` returns `InputButton<'d>`) in the helper's module in both tiers ([ADR-017](docs/adr/017-tier-helper-aliases.md)).
 - Both tiers have an opt-in `hx711` feature that enables `tamer/hx711` and ships the `hx711::MaskedSection` interrupt mask ([ADR-016](docs/adr/016-clocked-gpio-drivers-in-tamer.md)).
+- Both tiers have an opt-in `rx8130` feature that enables `tamer/rx8130` and `tamer/hal`, with no tier module.
+- Both tiers have an opt-in `ds3231` feature that enables `tamer/ds3231` and `tamer/hal`, with no tier module.
+- The `rx8130` and `ds3231` driver types reach a consumer through the tier's `pub use tamer::*` glob.
 
 The pure logic in `tamer` is the contract.
 The hardware crates are thin wrappers that delegate all decoding/rendering to it.
@@ -48,6 +51,7 @@ Each hardware tier has a `board` module, selected by one `board-*` feature per b
 - `sht3x`: SHT3x command set, CRC-8, fixed-point conversion and single-shot machine; the I2C driver needs `hal`.
 - `hx711`: HX711 load-cell ADC sign extension, tare / scale / temperature math and the `InterruptMask` trait; the clocked driver needs `hal` (ADR-016).
 - `ds3231`: DS3231 real-time clock BCD calendar codec, validated `DateTime`, battery-backed daily alarm and status / temperature decoding; the I2C driver needs `hal`.
+- `rx8130`: Epson RX8130CE real-time clock calendar codec, battery-backed daily alarm and status flags, sharing the `calendar` types with `ds3231`; the I2C driver needs `hal`.
 - `bh1750`: BH1750FVI ambient-light sensor opcodes and fixed-point lux conversion; the I2C driver needs `hal`.
 - `tilt`: `atan2` trig via `micromath`.
 - The default build is dependency-free.
@@ -74,7 +78,7 @@ Host work needs only `rustc`, `cargo`, and `just`.
 - `just act` with no args runs the five host jobs.
 - `just act idf:chip:c3` runs one matrix cell.
 - `just act list` lists the jobs.
-- `just test-all-features` / `just clippy-all-features`: exercise the `hal`, `hal-async`, `bme680`, `sht3x`, `hx711`, `ds3231`, `bh1750` + `tilt` features.
+- `just test-all-features` / `just clippy-all-features`: exercise the `hal`, `hal-async`, `bme680`, `sht3x`, `hx711`, `ds3231`, `rx8130`, `bh1750` + `tilt` features.
 - `just check-hal` / `just check-idf`: check a hardware tier on device targets (`check-hal`: C3 + S3; `check-idf`: C3).
 - `just check-matrix`: check and clippy both tier libraries on all four ESP32 chips, one at a time.
 - `check-matrix` is slow, needs `espup`, and is not part of `verify`.
