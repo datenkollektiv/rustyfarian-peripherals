@@ -32,6 +32,7 @@ timeline
               : IR hardware validation — `c3/ir-rx`, then the RMT carrier with a logic analyser, then close-out (feature-doc)
               : GPIO LED + Blinker — `tamer::led` and tier helpers for rustyfarian-kiteduino (feature-doc)
               : Quadrature encoder — button-less interrupt `rotary::QuadratureEncoder` in both tiers for rustyfarian-kiteduino (feature-doc)
+              : RX8130 RTC — `tamer::rx8130` and a shared `tamer::calendar` for rustyfarian-kiteduino; hardware check on its v3 carrier (feature-doc)
               : Temporary dependency holds — drop the `libc` and `esp-rom-sys` holds once upstream moves
 
     Mid term  : IRAM-safe encoder ISR — implemented as opt-in; bench validation under NVS / OTA writes pending (feature-doc)
@@ -97,6 +98,13 @@ See [Feature: GPIO LED v1](features/led-v1.md).
 **Goal:** ship `rotary::QuadratureEncoder<'d>`, an interrupt-driven A/B encoder without a button, with one constructor and method set in both tiers, so rustyfarian-kiteduino's button-less encoder stops losing fast turns to polling.
 The A/B code moves out of the hal `InterruptEncoder` and the idf `Encoder`, which wrap it with unchanged API; the C3 bench reruns both as the regression check.
 See [Feature: Quadrature encoder v1](features/quadrature-encoder-v1.md).
+
+## Near term — RX8130 real-time clock
+
+**Goal:** ship `tamer::rx8130`, an Epson RX8130CE driver with calendar read and set, the `VLF` time-lost flag and one daily alarm on `AIE`, for Kiteduino's 08 and 09 examples.
+The chip-independent calendar types move out of `ds3231` into `tamer::calendar`, which `ds3231` re-exports unchanged while it is still unreleased.
+Desk work and host tests only here; Kiteduino runs the hardware check on its v3 carrier.
+See [Feature: RX8130 v1](features/rx8130-v1.md).
 
 ## Near term — IR hardware validation
 
