@@ -95,6 +95,12 @@
 //!   temperature decoding.
 //!   With `hal` it adds the `Ds3231` I2C driver.
 //!   Experimental: not yet verified on hardware.
+//! - `rx8130` (feature `rx8130`) — Epson RX8130CE real-time clock: BCD
+//!   calendar codec with the one-bit-per-day week register, the
+//!   battery-backed `DailyAlarm`, and flag decoding; shares the `calendar`
+//!   value types with `ds3231`.
+//!   With `hal` it adds the `Rx8130` I2C driver.
+//!   Experimental: not yet verified on hardware.
 //! - `bh1750` (feature `bh1750`) — BH1750FVI ambient-light sensor: opcodes
 //!   and fixed-point lux conversion (decilux, rounded to nearest).
 //!   With `hal` it adds the `Bh1750` I2C driver (continuous and one-time
@@ -366,6 +372,14 @@ pub use hx711::LoadCellScale;
 #[cfg(all(feature = "hx711", feature = "hal"))]
 pub use hx711::Hx711;
 
+/// Chip-independent calendar types (`DateTime`, `DailyAlarm`, `Weekday`) and
+/// BCD helpers shared by the real-time-clock modules.
+///
+/// Compiled when the `ds3231` or the `rx8130` feature is enabled; adds no
+/// dependency. The value types are re-exported at the crate root.
+#[cfg(any(feature = "ds3231", feature = "rx8130"))]
+pub mod calendar;
+
 /// Maxim DS3231 real-time clock register map, BCD calendar codec, validated
 /// `DateTime`, and the battery-backed daily alarm.
 ///
@@ -380,10 +394,26 @@ pub use hx711::Hx711;
 #[cfg(feature = "ds3231")]
 pub mod ds3231;
 
+/// Epson RX8130CE real-time clock register map, BCD calendar codec, and the
+/// battery-backed daily alarm.
+///
+/// Gated behind the `rx8130` feature, which adds no dependency: the codec is
+/// integer only. The calendar value types come from [`calendar`] and are
+/// re-exported at the crate root; under `hal` the `Rx8130` driver is too. The
+/// other names stay module-scoped because `Status`, `Error` and `I2C_ADDR`
+/// would collide with the other device modules'.
+///
+/// Experimental: not yet verified on hardware, so the API may change in a
+/// minor release.
+#[cfg(feature = "rx8130")]
+pub mod rx8130;
+
+#[cfg(any(feature = "ds3231", feature = "rx8130"))]
+pub use calendar::{DailyAlarm, DateTime, Weekday};
 #[cfg(all(feature = "ds3231", feature = "hal"))]
 pub use ds3231::Ds3231;
-#[cfg(feature = "ds3231")]
-pub use ds3231::{DailyAlarm, DateTime, Weekday};
+#[cfg(all(feature = "rx8130", feature = "hal"))]
+pub use rx8130::Rx8130;
 
 /// ROHM BH1750FVI ambient-light sensor opcodes and fixed-point lux
 /// conversion.
@@ -523,12 +553,12 @@ pub mod prelude {
     pub use crate::bme680::{IirFilter, Oversampling};
     #[cfg(feature = "hal")]
     pub use crate::button::ButtonInput;
+    #[cfg(any(feature = "ds3231", feature = "rx8130"))]
+    pub use crate::calendar::{DailyAlarm, DateTime, Weekday};
     #[cfg(feature = "hal")]
     pub use crate::debounce::DebouncedInput;
     #[cfg(all(feature = "ds3231", feature = "hal"))]
     pub use crate::ds3231::Ds3231;
-    #[cfg(feature = "ds3231")]
-    pub use crate::ds3231::{DailyAlarm, DateTime, Weekday};
     #[cfg(all(feature = "hx711", feature = "hal"))]
     pub use crate::hx711::Hx711;
     #[cfg(feature = "hx711")]

@@ -34,6 +34,7 @@ timeline
               : Quadrature encoder — button-less interrupt `rotary::QuadratureEncoder` in both tiers for rustyfarian-kiteduino (feature-doc)
               : RX8130 RTC — `tamer::rx8130` and a shared `tamer::calendar` for rustyfarian-kiteduino; hardware check on its v3 carrier (feature-doc)
               : Temporary dependency holds — drop the `libc` and `esp-rom-sys` holds once upstream moves
+              : Prelude clean-up — decide whether `DateTime` / `DailyAlarm` / `Weekday` leave the `tamer` prelude
 
     Mid term  : IRAM-safe encoder ISR — implemented as opt-in; bench validation under NVS / OTA writes pending (feature-doc)
 

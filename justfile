@@ -90,14 +90,14 @@ check-hal:
     echo "==> check-hal: ESP32-C3 ({{ hal_target }}, stable)"
     rustup target add {{ hal_target }}
     cargo check --target {{ hal_target }} \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711,led,button \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711,led,button,rx8130,ds3231 \
         -p rustyfarian-esp-hal-peripherals
     echo "==> check-hal: ESP32-S3 (xtensa-esp32s3-none-elf, esp toolchain)"
     # shellcheck source=./scripts/xtensa-toolchain.sh
     . "{{ justfile_directory() }}/scripts/xtensa-toolchain.sh"
     setup_xtensa_toolchain
     cargo +esp check -Zbuild-std=core,alloc --target xtensa-esp32s3-none-elf \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32s3,unstable,ir,hx711,led,button \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32s3,unstable,ir,hx711,led,button,rx8130,ds3231 \
         -p rustyfarian-esp-hal-peripherals
 
 # lint the esp-hal crate (lib + examples) for ESP32-C3 and ESP32-S3, denying warnings
@@ -108,17 +108,17 @@ clippy-hal:
     echo "==> clippy-hal: ESP32-C3 ({{ hal_target }}, stable)"
     rustup target add {{ hal_target }}
     cargo clippy --target {{ hal_target }} \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711,led,button \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711,led,button,rx8130,ds3231 \
         -p rustyfarian-esp-hal-peripherals -- -D warnings
     cargo clippy --target {{ hal_target }} \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,rt,ir,hx711,led,button \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,rt,ir,hx711,led,button,rx8130,ds3231 \
         -p rustyfarian-esp-hal-peripherals --lib --examples -- -D warnings
     echo "==> clippy-hal: ESP32-S3 (xtensa-esp32s3-none-elf, esp toolchain)"
     # shellcheck source=./scripts/xtensa-toolchain.sh
     . "{{ justfile_directory() }}/scripts/xtensa-toolchain.sh"
     setup_xtensa_toolchain
     cargo +esp clippy -Zbuild-std=core,alloc --target xtensa-esp32s3-none-elf \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32s3,unstable,rt,embassy,ir,hx711,led,button \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32s3,unstable,rt,embassy,ir,hx711,led,button,rx8130,ds3231 \
         -p rustyfarian-esp-hal-peripherals --lib --examples -- -D warnings
 
 # build the esp-hal crate's rustdoc for ESP32-C3 (the docs.rs target), denying warnings
@@ -126,13 +126,13 @@ clippy-hal:
 doc-hal:
     rustup target add {{ hal_target }}
     RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --target {{ hal_target }} \
-        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711,led,button \
+        --target-dir "{{ hal_dir }}" --no-default-features --features esp32c3,unstable,ir,hx711,led,button,rx8130,ds3231 \
         -p rustyfarian-esp-hal-peripherals
 
 # check the ESP-IDF (std) crate for the ESP32-C3 device target (requires the ESP toolchain)
 [group('build')]
 check-idf:
-    MCU=esp32c3 cargo +esp check -p rustyfarian-esp-idf-peripherals --target {{ idf_target }} --features hx711,led,button \
+    MCU=esp32c3 cargo +esp check -p rustyfarian-esp-idf-peripherals --target {{ idf_target }} --features hx711,led,button,rx8130,ds3231 \
         --target-dir {{ idf_dir }}
 
 # --- Chip matrix ----------------------------------------------------------
@@ -290,7 +290,7 @@ clippy:
     cargo clippy {{ host_flags }} -- -D warnings
     cargo clippy {{ signwriter_flags }} --all-targets -- -D warnings
 
-# run clippy with every tamer feature enabled (hal + tilt + bme680 + sht3x + ir + hx711 + ds3231 + bh1750), denying warnings
+# run clippy with every tamer feature enabled (hal + tilt + bme680 + sht3x + ir + hx711 + ds3231 + rx8130 + bh1750), denying warnings
 [group('quality')]
 clippy-all-features:
     cargo clippy {{ tamer_all_features_flags }} -- -D warnings
@@ -335,6 +335,15 @@ test-ds3231:
     cargo test {{ host_flags }} --features ds3231
     cargo test {{ host_flags }} --features ds3231,hal
 
+# `--all-features` never builds the `rx8130`-without-`hal` or `rx8130`-without-`ds3231` combinations.
+[group('quality')]
+[doc('run host-side unit tests for the RX8130 module alone, with its I2C driver, and with the DS3231 calendar')]
+test-rx8130:
+    cargo test {{ host_flags }} --features rx8130
+    cargo test {{ host_flags }} --features rx8130,hal
+    cargo test {{ host_flags }} --features ds3231,rx8130
+    cargo test {{ host_flags }} --features ds3231,rx8130,hal
+
 # `--all-features` never builds the `bh1750`-without-`hal` combination.
 [group('quality')]
 [doc('run host-side unit tests for the BH1750 module alone and with its I2C driver')]
@@ -348,7 +357,7 @@ test-bh1750:
 test-ir:
     cargo test {{ host_flags }} --features ir
 
-# run host-side unit tests with every tamer feature enabled (hal + tilt + bme680 + sht3x + ir + hx711 + ds3231 + bh1750)
+# run host-side unit tests with every tamer feature enabled (hal + tilt + bme680 + sht3x + ir + hx711 + ds3231 + rx8130 + bh1750)
 [group('quality')]
 test-all-features:
     cargo test {{ tamer_all_features_flags }}
@@ -506,7 +515,7 @@ pre-commit: fmt verify
 
 # non-modifying, offline host verification: format check, check, lint, test
 [group('gates')]
-verify: fmt-check check clippy test test-sht3x test-hx711 test-ds3231 test-bh1750 test-ir
+verify: fmt-check check clippy test test-sht3x test-hx711 test-ds3231 test-rx8130 test-bh1750 test-ir
 
 # CI-equivalent host gate: verify + deny (device jobs: `just ci-riscv`, `ci-xtensa`, `ci-idf <chip>`, `ci-avr`, `ci-avr-upstream`)
 [group('gates')]
@@ -527,7 +536,7 @@ ci-clippy: clippy
 
 # CI job: type-check and test the host-buildable crates
 [group('ci')]
-ci-test: check test test-sht3x test-hx711 test-ds3231 test-bh1750 test-ir
+ci-test: check test test-sht3x test-hx711 test-ds3231 test-rx8130 test-bh1750 test-ir
 
 # CI job: licences, advisories, bans and sources
 [group('ci')]

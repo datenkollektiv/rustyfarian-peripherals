@@ -32,6 +32,12 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 - `tamer::ds3231::Ds3231::init` writes nothing to a device that does not look like a DS3231 (`Error::NotDs3231`, `Error::Time`), and `set_datetime` clears the oscillator-stop flag only after the burst write succeeded.
 - `tamer::bh1750` (opt-in `bh1750`, experimental, not yet verified on hardware): opcodes, `Resolution`, fixed-point `Reading` (decilux, rounded to nearest), and the blocking `Bh1750` driver (`hal`) with a non-waiting continuous mode and a one-time `measure`.
 - `just test-ds3231` and `just test-bh1750`, both part of `just verify` and `just ci-test`.
+- `tamer::rx8130` (opt-in `rx8130`, experimental, not yet verified on hardware): the Epson RX8130CE calendar codec with the WEEK register computed from the date, one battery-backed daily alarm on `AIE`, `Status` for the `VLF`, `AF` and `RSF` flags, and the blocking `Rx8130` driver (`hal`) whose `init(Backup)` sets up the backup supply.
+- `tamer::calendar` (compiled with `ds3231` or `rx8130`): the chip-independent calendar types, `DateTime`, `Weekday`, `FieldError` and `DailyAlarm`, with the BCD, leap-year and month-length helpers that both real-time clock drivers share.
+- `just test-rx8130`, part of `just verify` and `just ci-test`, covers the `rx8130` feature alone and with `hal` and `ds3231`.
+- `rustyfarian-esp-hal-peripherals` and `rustyfarian-esp-idf-peripherals`: opt-in `rx8130` and `ds3231` features forward to `tamer` with `hal`, so the driver types reach a consumer through the tier crate with no tier module.
+- `tamer::rx8130::Error` and `tamer::ds3231::Error` implement `core::error::Error` (with `hal`), so a driver error converts into `Box<dyn Error>` or `anyhow::Error` with `?`.
+- `tamer::calendar::FieldError::Weekday`: `rx8130::parse_datetime` reports a WEEK register that names no single day, including a cold chip's `WEEK = 0`, as this variant instead of `Day`.
 
 ### Changed
 - The eight B3F examples (`hal_*_b3f`, `idf_*_b3f`) use the tier `button::input_button` helper (default `ButtonConfig` timing) instead of a raw pin and `EdgeDetector`, require the `button` feature, and print `click`, `double click` and `long press` besides `pressed` / `released`; a button held at boot no longer prints a spurious first edge.
@@ -47,6 +53,7 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 - `rustyfarian-esp-hal-peripherals`: `rotary::InterruptEncoder` is built on `QuadratureEncoder`, and the idf `rotary::Encoder` is built on the idf `QuadratureEncoder`; both keep their public API, bounds and errors.
 - `rustyfarian-esp-idf-peripherals`: the encoder construction logs (init, configuring A and B) are `debug!` instead of `info!`, so both tiers print the same boot output.
 - The rotary examples simplify: `hal_{c3,c6,esp32}_rotary_isr` and `idf_{c3,c6,esp32,s3}_rotary` log `button: {:?}` instead of a five-arm match, and the idf ones use `std::time::Instant` instead of an FFI helper; the printed output is unchanged.
+- `tamer::ds3231`'s `DateTime`, `Weekday`, `FieldError`, `DailyAlarm` and the calendar helpers now live in `tamer::calendar`; `ds3231` re-exports them unchanged, so existing paths keep compiling.
 
 ### Fixed
 - `rustyfarian-esp-idf-peripherals`: holds `libc` below 0.2.192 (`>=0.2.190, <0.2.192`); a fresh resolve otherwise picks 0.2.192, which dropped `flock` for ESP-IDF and breaks the `esp-idf-sys` 0.39 build on every ESP-IDF target.

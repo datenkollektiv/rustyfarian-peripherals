@@ -21,6 +21,16 @@ name = "rustyfarian_esp_idf_peripherals"
 # `IsrCriticalSection` plus re-exports of the pure `tamer::hx711` items. Opt-in.
 hx711 = ["tamer/hx711"]
 
+# RX8130CE real-time clock: no tier module; `rx8130::Rx8130`, `Backup` and the
+# shared `calendar` types come through the `pub use tamer::*` glob. Opt-in: pulls
+# in `tamer/hal` for the I2C driver.
+rx8130 = ["tamer/rx8130", "tamer/hal"]
+
+# DS3231 real-time clock: no tier module; `ds3231::Ds3231` and the shared `calendar`
+# types come through the `pub use tamer::*` glob. Opt-in: pulls in `tamer/hal` for
+# the I2C driver.
+ds3231 = ["tamer/ds3231", "tamer/hal"]
+
 # GPIO LED (`led` module): `output_led` plus re-exports of the pure `tamer::led`
 # items. Opt-in: pulls in `tamer/hal`.
 led = ["tamer/hal"]

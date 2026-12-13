@@ -139,6 +139,29 @@ const _: fn() = || {
         core::marker::PhantomData::<hx711::NoopInterruptMask>;
 };
 
+// Conformance guard: no tier module is named `rx8130`, `ds3231` or `calendar`,
+// so the glob re-export must reach the tamer RTC items. A later tier module with
+// one of those names would shadow the glob unseen; this guard fails the build
+// instead.
+#[cfg(feature = "rx8130")]
+const _: fn() = || {
+    let _: core::marker::PhantomData<tamer::rx8130::Rx8130<()>> =
+        core::marker::PhantomData::<crate::rx8130::Rx8130<()>>;
+    let _: core::marker::PhantomData<tamer::rx8130::Backup> =
+        core::marker::PhantomData::<crate::rx8130::Backup>;
+    let _: core::marker::PhantomData<tamer::calendar::DateTime> =
+        core::marker::PhantomData::<crate::calendar::DateTime>;
+};
+
+// Conformance guard: the same glob-reach check for the DS3231 driver.
+#[cfg(feature = "ds3231")]
+const _: fn() = || {
+    let _: core::marker::PhantomData<tamer::ds3231::Ds3231<()>> =
+        core::marker::PhantomData::<crate::ds3231::Ds3231<()>>;
+    let _: core::marker::PhantomData<tamer::calendar::DateTime> =
+        core::marker::PhantomData::<crate::calendar::DateTime>;
+};
+
 // Conformance guard: the local `led` module shadows the glob re-export, so an
 // esp-hal `Output` must be a valid `Led` pin and the re-exports must be the
 // tamer items.
