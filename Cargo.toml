@@ -66,7 +66,7 @@ embedded-graphics = { version = "0.8" }
 # companions declare `rust-version = "1.95.0"`, which is why the hal tier crate
 # sets its own `rust-version` above the workspace floor.
 esp-hal                = { version = "=1.2.3" }
-esp-bootloader-esp-idf = { version = "=0.6.0", default-features = false }
+esp-bootloader-esp-idf = { version = "=0.7.0", default-features = false }
 esp-println            = { version = "=0.18.0", default-features = false }
 # Held, not used: esp-hal 1.2.3 asks for `esp-rom-sys ~0.1`, and 0.1.6 (the
 # esp-hal 1.3 train, 2026-12-08) declares `rust-version = "1.100.0"`. The root
