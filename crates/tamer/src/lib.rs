@@ -47,7 +47,19 @@
 //!
 //! The following primitives have landed:
 //!
-//! - [`analog`] — raw ADC range normalization and deadbanded analog movement.
+//! - [`analog`] — raw ADC range normalization and deadbanded analog movement,
+//!   plus [`read_average`](analog::read_average), an N-sample average of an
+//!   [`AnalogRead`] source.
+//! - [`hysteresis`] — [`SchmittTrigger`], a threshold with a hysteresis band
+//!   that does not chatter near the threshold (e.g. an LDR dark detector).
+//! - [`line`](mod@line) — [`LineBuffer`], a fixed-capacity buffer that assembles a
+//!   line of bytes (e.g. from a serial console).
+//! - [`edge`] — [`EdgeLatch`], which turns a wrapping edge counter that an ISR
+//!   increments (e.g. an RTC alarm line) into "one or more edges since the
+//!   previous call"; several edges between two calls give one report.
+//! - `i2c_scan` (feature `hal`) — an I2C bus address scanner (`scan`, `probe`, and
+//!   the `Probe` / `Presence` types); nothing is re-exported at the root, because its `Presence<E>`
+//!   would clash with [`presence::Presence`].
 //! - [`debounce`] — sampled-input debounce state machine and edge detector.
 //! - [`latch`] — report-once latch for persistent conditions
 //! - [`hall`] — Hall-effect magnetic presence detection via configurable
@@ -91,7 +103,8 @@
 //!   Experimental: not yet verified on hardware.
 //! - `ds3231` (feature `ds3231`) — DS3231 real-time clock: BCD calendar codec
 //!   with a validated `DateTime` (2000–2099, ISO weekday), the
-//!   battery-backed `DailyAlarm` in the alarm-2 registers, and status /
+//!   battery-backed `DailyAlarm` in the alarm-2 registers (with a
+//!   `next_minute_alarm` helper in `calendar`), and status /
 //!   temperature decoding.
 //!   With `hal` it adds the `Ds3231` I2C driver.
 //!   Experimental: not yet verified on hardware.
@@ -182,6 +195,38 @@ pub use latch::OnceLatch;
 /// [`Presence`](presence::Presence) reading.
 pub mod hall;
 pub use hall::{HallCalibrationError, HallSensor, Pole};
+
+/// Threshold with a hysteresis band — [`SchmittTrigger`](hysteresis::SchmittTrigger).
+///
+/// Goes high at or above one threshold and low below a second, lower one, and
+/// holds its state in between, so a value near the threshold does not chatter.
+/// Feed it any `u16` level: a raw ADC reading, a smoothed one, or
+/// [`HallSensor::deviation`](hall::HallSensor::deviation).
+pub mod hysteresis;
+pub use hysteresis::SchmittTrigger;
+
+/// Line assembly — [`LineBuffer`](line::LineBuffer).
+///
+/// A fixed-capacity, allocation-free buffer that collects bytes (e.g. from a
+/// serial console) into one line at a time.
+pub mod line;
+pub use line::LineBuffer;
+
+/// Edge-counter latch — [`EdgeLatch`](edge::EdgeLatch).
+///
+/// Reports whether one or more edges were counted by an ISR on a wrapping
+/// counter since the previous call; several edges give one report.
+pub mod edge;
+pub use edge::EdgeLatch;
+
+/// I2C bus address scanner — `scan`, `probe`, and the `Probe` and `Presence`
+/// types.
+///
+/// Gated behind the `hal` feature.
+/// Nothing here is re-exported at the crate root or in the prelude: its
+/// `Presence<E>` is a different type from the digital [`presence::Presence`].
+#[cfg(feature = "hal")]
+pub mod i2c_scan;
 
 /// Sliding-window average smoothers — [`SlidingAverage`](smoothing::SlidingAverage)
 /// and its signed sibling [`SignedSlidingAverage`](smoothing::SignedSlidingAverage) —
@@ -524,10 +569,13 @@ pub mod prelude {
     pub use crate::burst::{BurstDetector, BurstEvent};
     pub use crate::button::{ButtonConfig, ButtonDecoder, ButtonEvent};
     pub use crate::debounce::{Debouncer, Edge, EdgeDetector};
+    pub use crate::edge::EdgeLatch;
     pub use crate::hall::{HallCalibrationError, HallSensor, Pole};
     pub use crate::hotplug::{Hotplug, Transition};
+    pub use crate::hysteresis::SchmittTrigger;
     pub use crate::latch::OnceLatch;
     pub use crate::led::Blinker;
+    pub use crate::line::LineBuffer;
     pub use crate::morse::{MorseKeyer, MorseMode};
     pub use crate::mpu6050::{AccelCalibration, RawReading};
     pub use crate::presence::{

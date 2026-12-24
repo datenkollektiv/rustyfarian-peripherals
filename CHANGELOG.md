@@ -38,6 +38,12 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 - `rustyfarian-esp-hal-peripherals` and `rustyfarian-esp-idf-peripherals`: opt-in `rx8130` and `ds3231` features forward to `tamer` with `hal`, so the driver types reach a consumer through the tier crate with no tier module.
 - `tamer::rx8130::Error` and `tamer::ds3231::Error` implement `core::error::Error` (with `hal`), so a driver error converts into `Box<dyn Error>` or `anyhow::Error` with `?`.
 - `tamer::calendar::FieldError::Weekday`: `rx8130::parse_datetime` reports a WEEK register that names no single day, including a cold chip's `WEEK = 0`, as this variant instead of `Day`.
+- `tamer::analog::read_average::<R, N>(&mut reader)` reads an `AnalogRead` `N` times back to back and returns the truncated average; `N` must be in `1..=65536`, checked at compile time, and the first read error is returned.
+- `tamer::hysteresis::SchmittTrigger` (also at the root and in the prelude): `new(fall_below, rise_at, initial_high)` goes high at or above `rise_at`, goes low below `fall_below` and holds in between; it composes with `HallSensor::deviation`.
+- `tamer::i2c_scan` (behind `hal`): `scan`, `probe`, `Probe::{Write, Read}`, `Presence<E>` and `name_of` find devices that acknowledge their address; every no-acknowledge is absent, any other error is a `Presence::Fault` that keeps the bus error, and an address above `0x7F` is absent without bus traffic; the module is not re-exported at the root.
+- `tamer::line::LineBuffer<N>` (also at the root and in the prelude): an allocation-free line accumulator in which CR, LF and CRLF each end a line once, and over-long lines are dropped.
+- `tamer::edge::EdgeLatch` (also at the root and in the prelude): turns a wrapping ISR edge counter into "fired since the last call", with an asserted-at-arm flag.
+- `tamer::calendar::DailyAlarm::from_minute_of_day` and `tamer::calendar::next_minute_alarm` (under `ds3231` or `rx8130`): the daily alarm for the minute after a `DateTime`, `None` from second 58 on.
 
 ### Changed
 - The eight B3F examples (`hal_*_b3f`, `idf_*_b3f`) use the tier `button::input_button` helper (default `ButtonConfig` timing) instead of a raw pin and `EdgeDetector`, require the `button` feature, and print `click`, `double click` and `long press` besides `pressed` / `released`; a button held at boot no longer prints a spurious first edge.
