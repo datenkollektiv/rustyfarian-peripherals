@@ -6,6 +6,8 @@
 //! samples, [`AnalogCalibration`] can learn an observed range,
 //! [`AnalogRange`] clamps and normalizes values, and [`AnalogValue`] reports
 //! only meaningful movement across a configured deadband.
+//! [`read_average`](crate::analog::read_average) reads an [`AnalogRead`]
+//! source `N` times and returns the truncated average count.
 //!
 //! # Example
 //!
@@ -374,6 +376,44 @@ pub trait AnalogRead {
     fn read_raw(&mut self) -> Result<u16, Self::Error>;
 }
 
+/// Reads `reader` `N` times back to back and returns the average raw count.
+///
+/// The counts are summed in a `u32`.
+/// `N` is limited to 65536 at compile time, so the sum of `u16` counts cannot overflow.
+/// The division truncates towards zero.
+///
+/// `N` must be at least 1.
+/// An `N` of 0 or above 65536 is rejected at compile time, so there is no division by zero.
+///
+/// # Errors
+///
+/// Returns the first read error of the reader and stops reading.
+///
+/// # Example
+///
+/// ```
+/// use tamer::analog::{read_average, MockAnalogRead};
+///
+/// let mut reader = MockAnalogRead::new(1001);
+/// assert_eq!(read_average::<_, 4>(&mut reader), Ok(1001));
+/// ```
+pub fn read_average<R: AnalogRead, const N: usize>(reader: &mut R) -> Result<u16, R::Error> {
+    const {
+        // The cast to `u64` keeps the literal bound valid where `usize` is 16 bits wide.
+        assert!(
+            N > 0 && N as u64 <= 65_536,
+            "read_average needs 1..=65536 samples"
+        );
+    };
+    let mut sum: u32 = 0;
+    for _ in 0..N {
+        sum += u32::from(reader.read_raw()?);
+    }
+    // `N` is at most 65536 here, and the average of `u16` values fits a `u16`.
+    let count = u32::try_from(N).unwrap_or(u32::MAX);
+    Ok(u16::try_from(sum / count).unwrap_or(u16::MAX))
+}
+
 /// Adapter that reads raw samples and feeds an [`AnalogValue`] tracker.
 pub struct AnalogInput<R> {
     reader: R,
@@ -475,6 +515,65 @@ impl AnalogRead for MockAnalogRead {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Script<'a> {
+        results: &'a [Result<u16, u8>],
+        next: usize,
+    }
+
+    impl AnalogRead for Script<'_> {
+        type Error = u8;
+
+        fn read_raw(&mut self) -> Result<u16, u8> {
+            let result = self.results[self.next];
+            self.next += 1;
+            result
+        }
+    }
+
+    #[test]
+    fn average_of_eight_truncates() {
+        let results = [
+            Ok(10),
+            Ok(10),
+            Ok(10),
+            Ok(10),
+            Ok(10),
+            Ok(10),
+            Ok(10),
+            Ok(13),
+        ];
+        let mut reader = Script {
+            results: &results,
+            next: 0,
+        };
+        // The sum is 83 and 83 / 8 = 10.375, truncated to 10.
+        assert_eq!(read_average::<_, 8>(&mut reader), Ok(10));
+        assert_eq!(reader.next, 8);
+    }
+
+    #[test]
+    fn average_does_not_overflow() {
+        let mut reader = MockAnalogRead::new(u16::MAX);
+        assert_eq!(read_average::<_, 64>(&mut reader), Ok(u16::MAX));
+    }
+
+    #[test]
+    fn single_sample_is_the_reading() {
+        let mut reader = MockAnalogRead::new(1234);
+        assert_eq!(read_average::<_, 1>(&mut reader), Ok(1234));
+    }
+
+    #[test]
+    fn first_error_propagates_and_stops_reading() {
+        let results = [Ok(1), Ok(2), Err(7), Ok(4)];
+        let mut reader = Script {
+            results: &results,
+            next: 0,
+        };
+        assert_eq!(read_average::<_, 4>(&mut reader), Err(7));
+        assert_eq!(reader.next, 3);
+    }
 
     #[test]
     fn range_normalizes_bounds() {

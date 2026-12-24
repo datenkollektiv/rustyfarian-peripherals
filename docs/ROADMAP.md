@@ -42,7 +42,7 @@ timeline
               : Touch adoption — knob (CST816S) re-validation + CYD (XPT2046) validation of the touch tracker on hardware (downstream)
               : CST816S chip driver — knob is the first consumer; ADR-007 chip seam (on demand)
               : Presence SessionState byte codec — promote the consumer's local codec after field proof (on demand)
-              : Hall v2 — hysteresis, latch sensors, interrupt-driven ADC, shared calibration helper (on demand)
+              : Hall v2 — latch sensors, interrupt-driven ADC, shared calibration helper (on demand)
               : Decide — fold ws2812 in vs. keep sibling (at next addressable-LED use)
               : Ecosystem currency — new chips / HAL waves
 ```

@@ -3,6 +3,8 @@
 //! Holds the validated [`DateTime`] (`2000-01-01` to `2099-12-31`, ISO
 //! weekday), the minute-resolution [`DailyAlarm`], the BCD helpers and the
 //! Gregorian leap-year and month-length arithmetic.
+//! [`next_minute_alarm`](crate::calendar::next_minute_alarm) returns the daily
+//! alarm for the minute after a [`DateTime`].
 //! It is compiled when either the `ds3231` or the `rx8130` feature is
 //! enabled, so each clock module shares one definition and a build with a
 //! single clock still carries the same types.
@@ -320,6 +322,34 @@ impl DailyAlarm {
         Ok(Self { hour, minute })
     }
 
+    /// Builds a daily alarm from minutes since midnight.
+    ///
+    /// The inverse of [`minute_of_day`](Self::minute_of_day): `0..=1439` gives
+    /// hour `m / 60` and minute `m % 60`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FieldError::Hour`] for `1440` or more, which names hour 24 or
+    /// later.
+    ///
+    /// ```
+    /// use tamer::calendar::{DailyAlarm, FieldError};
+    ///
+    /// let alarm = DailyAlarm::from_minute_of_day(390).unwrap();
+    /// assert_eq!((alarm.hour(), alarm.minute()), (6, 30));
+    /// assert_eq!(DailyAlarm::from_minute_of_day(1440), Err(FieldError::Hour));
+    /// ```
+    pub const fn from_minute_of_day(minute_of_day: u16) -> Result<Self, FieldError> {
+        if minute_of_day >= MINUTES_PER_DAY {
+            return Err(FieldError::Hour);
+        }
+        // Both quotients are below 60 and 24, so the casts cannot truncate.
+        Ok(Self {
+            hour: (minute_of_day / 60) as u8,
+            minute: (minute_of_day % 60) as u8,
+        })
+    }
+
     /// Hour, `0..=23`.
     #[must_use]
     pub const fn hour(&self) -> u8 {
@@ -339,9 +369,121 @@ impl DailyAlarm {
     }
 }
 
+/// Last second of a minute in which an alarm for the next minute can still be
+/// written safely.
+const LAST_ARM_SECOND: u8 = 57;
+const MINUTES_PER_DAY: u16 = 24 * 60;
+
+/// The daily alarm for the minute after `time`, or `None` in the last seconds of a minute.
+///
+/// A daily alarm holds hour and minute only and fires every day when the clock reaches that minute, at second 00.
+/// The result is never the current minute, which would not fire for 24 hours.
+/// 23:59 rolls to 00:00; the date plays no part.
+/// From second 58 on it returns `None`: the write might not land before the match at second 00, and the alarm would be missed.
+///
+/// ```
+/// use tamer::calendar::{next_minute_alarm, DateTime};
+///
+/// let now = DateTime::new(2026, 12, 9, 12, 30, 0).unwrap();
+/// let alarm = next_minute_alarm(&now).unwrap();
+/// assert_eq!((alarm.hour(), alarm.minute()), (12, 31));
+/// ```
+#[must_use]
+pub fn next_minute_alarm(time: &DateTime) -> Option<DailyAlarm> {
+    if time.second() > LAST_ARM_SECOND {
+        return None;
+    }
+    let next = u16::from(time.hour()) * 60 + u16::from(time.minute()) + 1;
+    DailyAlarm::from_minute_of_day(next % MINUTES_PER_DAY).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(h: u8, m: u8, s: u8) -> DateTime {
+        DateTime::new(2026, 12, 9, h, m, s).unwrap()
+    }
+
+    fn hm(a: Option<DailyAlarm>) -> Option<(u8, u8)> {
+        a.map(|a| (a.hour(), a.minute()))
+    }
+
+    #[test]
+    fn plain_minute() {
+        assert_eq!(hm(next_minute_alarm(&at(12, 30, 0))), Some((12, 31)));
+    }
+
+    #[test]
+    fn hour_rolls_over() {
+        assert_eq!(hm(next_minute_alarm(&at(12, 59, 0))), Some((13, 0)));
+    }
+
+    #[test]
+    fn midnight_rolls_over() {
+        assert_eq!(hm(next_minute_alarm(&at(23, 59, 0))), Some((0, 0)));
+    }
+
+    #[test]
+    fn after_midnight() {
+        assert_eq!(hm(next_minute_alarm(&at(0, 0, 0))), Some((0, 1)));
+    }
+
+    #[test]
+    fn date_plays_no_part() {
+        let t = DateTime::new(2026, 12, 31, 23, 59, 0).unwrap();
+        assert_eq!(hm(next_minute_alarm(&t)), Some((0, 0)));
+    }
+
+    #[test]
+    fn seconds_up_to_57_do_not_change_the_result() {
+        for s in 0..=57 {
+            assert_eq!(hm(next_minute_alarm(&at(12, 30, s))), Some((12, 31)));
+        }
+    }
+
+    #[test]
+    fn second_57_arms_second_58_does_not() {
+        assert!(next_minute_alarm(&at(12, 30, 57)).is_some());
+        assert!(next_minute_alarm(&at(12, 30, 58)).is_none());
+    }
+
+    #[test]
+    fn last_seconds_refuse() {
+        assert!(next_minute_alarm(&at(12, 30, 59)).is_none());
+        assert!(next_minute_alarm(&at(23, 59, 58)).is_none());
+    }
+
+    #[test]
+    fn every_minute_of_the_day() {
+        for m in 0..1440u16 {
+            let t = at((m / 60) as u8, (m % 60) as u8, 0);
+            let a = next_minute_alarm(&t).unwrap();
+            assert_eq!(a.minute_of_day(), (m + 1) % 1440);
+            assert_ne!(a.minute_of_day(), m);
+        }
+    }
+
+    #[test]
+    fn from_minute_of_day_bounds() {
+        let first = DailyAlarm::from_minute_of_day(0).unwrap();
+        assert_eq!((first.hour(), first.minute()), (0, 0));
+        let last = DailyAlarm::from_minute_of_day(1439).unwrap();
+        assert_eq!((last.hour(), last.minute()), (23, 59));
+        assert_eq!(DailyAlarm::from_minute_of_day(1440), Err(FieldError::Hour));
+        assert_eq!(
+            DailyAlarm::from_minute_of_day(u16::MAX),
+            Err(FieldError::Hour)
+        );
+    }
+
+    #[test]
+    fn from_minute_of_day_round_trips() {
+        for m in 0..1440u16 {
+            let alarm = DailyAlarm::from_minute_of_day(m).unwrap();
+            assert_eq!(alarm.minute_of_day(), m);
+        }
+    }
 
     #[test]
     fn bcd_round_trips_every_value() {

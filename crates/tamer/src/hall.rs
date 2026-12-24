@@ -77,8 +77,9 @@ impl core::fmt::Display for HallCalibrationError {
 /// For noisy production deployments, pair this with
 /// [`crate::smoothing::SlidingAverage`] to damp ADC quantization noise and
 /// reduce chatter near the boundary.
-/// Hysteresis is a plausible future addition for sensors that hover right at
-/// the threshold in production, but it is not implemented here.
+/// `HallSensor` itself stays a single stateless threshold.
+/// For hysteresis, feed [`deviation`](Self::deviation) into a
+/// [`SchmittTrigger`](crate::hysteresis::SchmittTrigger).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HallSensor {
     midpoint: u16,
