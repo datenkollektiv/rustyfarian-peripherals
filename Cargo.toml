@@ -92,6 +92,15 @@ esp-idf-hal  = { version = "0.48" }
 esp-idf-svc  = { version = "0.54" }
 esp-idf-sys  = { version = "0.39" }
 embuild      = { version = "0.33.7", features = ["espidf"] }
+# Held, not used: libc 0.2.192 (2026-12-20) dropped `flock` for espidf, and
+# esp-idf-sys 0.39.0 still checks for it at build time. The root Cargo.lock is
+# git-ignored, so a fresh resolve would pick 0.2.192 and fail every ESP-IDF
+# build with `cannot find value flock in crate libc`. A range, not `=`, so this
+# crate still combines with another libc requirement below 0.2.192. The lower
+# bound is needed: with a bare `<0.2.192` Cargo keeps 0.2.192 for esp-idf-sys
+# and meets the bound with a second copy, libc 0.1.12, which does not compile.
+# Drop it when an esp-idf-sys release drops the check.
+libc         = { version = ">=0.2.190, <0.2.192", default-features = false }
 # The esp-hal tier's rotary ISR relies on esp-hal's ISR-safe `critical-section`
 # impl (interrupt mask + spinlock): that comes from the provider, not from this
 # version, so a caret like the siblings'. The ESP-IDF provider is a FreeRTOS

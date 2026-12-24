@@ -57,6 +57,18 @@ Fix: hold the companion with a direct exact dependency (`esp-rom-sys = "=0.1.5"`
 `just update` reproduces CI's resolve locally.
 `resolver.incompatible-rust-versions = "fallback"` is no fix: it resolves for the workspace floor (1.88) and downgrades to `esp-rom-sys 0.1.4`.
 
+**`libc 0.2.192` breaks `esp-idf-sys 0.39.0`: it dropped `flock` for `target_os = "espidf"`, and the build-time libc check of `esp-idf-sys` still names it.**
+Symptom: every ESP-IDF CI cell fails in `just ci-idf` with `error[E0425]: cannot find value flock in crate libc` at `…/out/libc_checks.rs`, on a commit that touched no dependency; `just check-idf` passes locally on a lock that still holds `libc 0.2.191`.
+Cause: the root `Cargo.lock` is git-ignored, `libc 0.2.192` shipped on 2026-12-20 (rust-lang/libc#5660), and `esp-idf-sys 0.39.0` lists `flock` in `build/libc_items.rs`.
+Fix: hold `libc` with the range `>=0.2.190, <0.2.192` in the idf tier until an `esp-idf-sys` release drops the check.
+A bare `<0.2.192` does not hold it: Cargo keeps 0.2.192 for `esp-idf-sys` and meets the bound with a second copy, `libc 0.1.12`, which fails with `cannot find os in types`.
+`RUSTYFARIAN_CI=../rustyfarian-ci just act idf:chip:c3` reproduces it, because act resolves fresh like CI.
+
+**`just act` keeps running an old copy of a rustyfarian-ci action after the `v1` tag moves.**
+Symptom: `just act xtensa` fails in `Cache esp toolchain` with `Key Validation Error: xtensa-esp-Linux-1.97.0.0-esp32,esp32s3 cannot contain commas`, a step that passes on GitHub; the log carries `Non-terminating error while running 'git clone': some refs were not updated`.
+Cause: act clones each action once into `~/.cache/act/datenkollektiv-rustyfarian-ci-…@v1` and cannot update a moved tag, so the copy stays on the commit `v1` named at first use (`v1.1.0`, before the comma fix in `v1.1.1`).
+Fix: run `RUSTYFARIAN_CI=../rustyfarian-ci just act <job>`, or delete the `datenkollektiv-rustyfarian-ci-*@v1` directories under `~/.cache/act`.
+
 **A full build RAM disk makes `just check-idf` fail with a misleading `esp-idf-sys` build-script error, not an out-of-space message.**
 Symptom: `failed to run custom build command for esp-idf-sys` with `cargo metadata exited with an error: could not find Cargo.toml in /Volumes/RustBuilds/targets/idf`, while the real `No space left on device (os error 28)` sits further up the log; `just build-example` may still pass because an incremental relink needs almost no space.
 Cause: the 12 GiB `/Volumes/RustBuilds` is shared across all rustyfarian repos, and sibling target trees (`rustyfarian-network`, `rustyfarian-power`) fill it; `df -h /Volumes/RustBuilds` shows 100 %.

@@ -51,6 +51,9 @@ esp-idf-hal = { workspace = true }
 # link (`cargo check` does not link; see project-lore).
 esp-idf-svc = { workspace = true, features = ["critical-section"] }
 esp-idf-sys = { workspace = true }
+# Not used directly: holds the transitive `libc` below 0.2.192, which
+# esp-idf-sys 0.39.0 cannot build against (see the workspace Cargo.toml).
+libc = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
 

@@ -29,6 +29,7 @@ This project follows [Semantic Versioning](https://semver.org/) (pre-1.0: minor 
 - `rustyfarian-esp-idf-peripherals`: `esp-idf-hal` installs the GPIO ISR service lazily, so an `Encoder` with `iram_isr` set must be created before any `PinDriver::enable_interrupt`; the reverse order already failed with `INVALID_STATE` and still does.
 
 ### Fixed
+- `rustyfarian-esp-idf-peripherals`: holds `libc` below 0.2.192 (`>=0.2.190, <0.2.192`); a fresh resolve otherwise picks 0.2.192, which dropped `flock` for ESP-IDF and breaks the `esp-idf-sys` 0.39 build on every ESP-IDF target.
 - `rustyfarian-esp-hal-peripherals`: holds `esp-rom-sys` at `=0.1.5`; a fresh resolve otherwise picks 0.1.6, which needs rustc 1.100 and breaks builds on the tier's MSRV 1.95 and the `esp` 1.97 toolchain.
 
 ## [0.3.0] - 2026-12-04

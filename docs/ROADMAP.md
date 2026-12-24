@@ -1,6 +1,6 @@
 # Roadmap
 
-*Last updated: November 2026*
+*Last updated: December 2026*
 
 This repo is the single home for **all** hardware peripherals, input *and* output, so a new device never means a new repo.
 The pure `tamer` core plus thin esp-hal / esp-idf tiers is the non-negotiable spine.
@@ -28,6 +28,7 @@ timeline
     Near term : BME680 hardware validation — lift `bme680` out of experimental (feature-doc)
               : HX711 hardware validation — lift `hx711` out of experimental (feature-doc)
               : IR hardware validation — `c3/ir-rx`, then the RMT carrier with a logic analyser, then close-out (feature-doc)
+              : Temporary dependency holds — drop the `libc` and `esp-rom-sys` holds once upstream moves
 
     Mid term  : IRAM-safe encoder ISR — implemented as opt-in; bench validation under NVS / OTA writes pending (feature-doc)
 
@@ -78,6 +79,14 @@ See [Feature: HX711 v1](features/hx711-v1.md).
 - Candle-codec runs belong to `rustbox-peripherals`; the esp-idf tier stays out of scope.
 
 See [Feature: IR codec v1](features/ir-codec-v1.md).
+
+## Near term — Temporary dependency holds
+
+**Goal:** remove each hold as soon as its upstream condition is met; both exist only because a fresh resolve breaks the build.
+- `libc` held below 0.2.192 in the idf tier: drop when an `esp-idf-sys` release stops checking `flock`.
+- `esp-rom-sys` held at `=0.1.5` in the hal tier: drop with the wave that moves `esp-hal` to 1.3.
+
+See [project lore](project-lore.md), "Build & Validation".
 
 ## Mid term — IRAM-safe interrupt handler
 
