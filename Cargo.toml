@@ -73,7 +73,7 @@ esp-println            = { version = "=0.18.0", default-features = false }
 # Cargo.lock is git-ignored, so a fresh resolve would pick 0.1.6 and fail on the
 # family `esp` toolchain (1.97) and for any consumer below 1.100. Drop this pin
 # with the wave that moves esp-hal to 1.3.
-esp-rom-sys            = { version = "=0.1.5", default-features = false }
+esp-rom-sys            = { version = "=0.1.6", default-features = false }
 
 # Bare-metal async runtime (esp-rtos/embassy) — example-only, exact where the
 # wave is exact; move together with esp-hal.
